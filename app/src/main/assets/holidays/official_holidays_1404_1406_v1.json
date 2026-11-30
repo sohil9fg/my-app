@@ -1,0 +1,886 @@
+{
+  "schemaVersion": 1,
+  "packVersion": "1404-1406-v1.0.0",
+  "provenance": {
+    "summaryFa": "بسته آفلاین تعطیلات رسمی جمهوری اسلامی ایران برای سال‌های ۱۴۰۴ تا ۱۴۰۶ هجری شمسی. تعطیلات ۱۴۰۴ و ۱۴۰۵ بر اساس تقویم‌های رسمی منتشرشده مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران و شورای فرهنگ عمومی با برچسب OFFICIAL_VERIFIED و isLunarTentative=false ثبت شده‌اند (سال ۱۴۰۴ با uncertaintyDays=0 و سال ۱۴۰۵ برای مناسبت‌های قمری با یادداشت استاندارد رؤیت هلال و uncertaintyDays=1). در سال ۱۴۰۶، تعطیلات ثابت شمسی با STATUTORY_SOLAR_FIXED و مناسبت‌های قمری آینده با PROJECTED_LUNAR_TENTATIVE، isLunarTentative=true و uncertaintyDays=1 تفکیک شده‌اند.",
+    "verificationStatus": "OFFICIAL_PUBLISHED_1404_1405_SOLAR_FIXED_AND_PROJECTED_LUNAR_1406",
+    "payloadHashCanonicalRule": "canonical-json-v1-without-packPayloadSha256",
+    "sources": [
+      {
+        "titleFa": "تقویم رسمی سال ۱۴۰۴ هجری شمسی — مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT) و شورای فرهنگ عمومی",
+        "url": "https://calendar.ut.ac.ir",
+        "year": 1404,
+        "publishedDate": null,
+        "verificationStatus": "OFFICIAL_VERIFIED_PUBLISHED_CALENDAR"
+      },
+      {
+        "titleFa": "تقویم رسمی سال ۱۴۰۵ هجری شمسی — مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT) و شورای فرهنگ عمومی",
+        "url": "https://calendar.ut.ac.ir",
+        "year": 1405,
+        "publishedDate": null,
+        "verificationStatus": "OFFICIAL_VERIFIED_PUBLISHED_CALENDAR"
+      },
+      {
+        "titleFa": "گزارش‌های منتشرشده تقویم سال ۱۴۰۶ هجری شمسی (منسوب به IGUT — بدون دسترسی مستقیم به فایل رسمی PDF برای راستی‌آزمایی هش)",
+        "url": "https://calendar.ut.ac.ir",
+        "year": 1406,
+        "publishedDate": null,
+        "verificationStatus": "PROVISIONAL_SOLAR_STATUTORY_AND_PROJECTED_LUNAR_TENTATIVE"
+      }
+    ]
+  },
+  "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT) و شورای فرهنگ عمومی کشور",
+  "officialSourceDocumentVersion": "IGUT-1404-1405-PUBLISHED_1406-PROVISIONAL",
+  "officialSourceDocumentSha256": null,
+  "packPayloadSha256": "ab74b76f540fb73aeb4a679279bc59017024b6c57cba7a6bec9d4f08f4aad847",
+  "coveredYears": [
+    1404,
+    1405,
+    1406
+  ],
+  "solarFixedHolidays": [
+    {
+      "jalaliDateInt": 14040101,
+      "titleFa": "جشن نوروز / آغاز سال نو",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040102,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040103,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040104,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040112,
+      "titleFa": "روز جمهوری اسلامی ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040113,
+      "titleFa": "روز طبیعت (سیزده‌به‌در)",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040314,
+      "titleFa": "رحلت حضرت امام خمینی (ره)",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040315,
+      "titleFa": "قیام خونین ۱۵ خرداد",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14041122,
+      "titleFa": "پیروزی انقلاب اسلامی ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14041229,
+      "titleFa": "روز ملی شدن صنعت نفت ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۴",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050101,
+      "titleFa": "جشن نوروز / آغاز سال نو",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050102,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050103,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050104,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050112,
+      "titleFa": "روز جمهوری اسلامی ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050113,
+      "titleFa": "روز طبیعت (سیزده‌به‌در)",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050314,
+      "titleFa": "رحلت حضرت امام خمینی (ره)",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050315,
+      "titleFa": "قیام خونین ۱۵ خرداد",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14051122,
+      "titleFa": "پیروزی انقلاب اسلامی ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14051229,
+      "titleFa": "روز ملی شدن صنعت نفت ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل رسمی ثابت شمسی مطابق تقویم رسمی ۱۴۰۵",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060101,
+      "titleFa": "جشن نوروز / آغاز سال نو",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14060102,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14060103,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14060104,
+      "titleFa": "عید نوروز",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14060112,
+      "titleFa": "روز جمهوری اسلامی ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14060113,
+      "titleFa": "روز طبیعت (سیزده‌به‌در)",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14060314,
+      "titleFa": "رحلت حضرت امام خمینی (ره)",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14060315,
+      "titleFa": "قیام خونین ۱۵ خرداد",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14061122,
+      "titleFa": "پیروزی انقلاب اسلامی ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    },
+    {
+      "jalaliDateInt": 14061229,
+      "titleFa": "روز ملی شدن صنعت نفت ایران",
+      "calendarOrigin": "SOLAR_HIJRI_FIXED",
+      "trustLevel": "STATUTORY_SOLAR_FIXED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "تعطیل ثابت قانونی در تقویم شمسی برای سال ۱۴۰۶ (بدون وابستگی به رؤیت هلال)",
+      "sourceAuthority": "قوانین تعطیلات رسمی کشور و گزارش‌های تقویم ۱۴۰۶"
+    }
+  ],
+  "lunarHijriHolidays": [
+    {
+      "jalaliDateInt": 14040102,
+      "titleFa": "شهادت حضرت علی (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۲۱ رمضان ۱۴۴۶ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040111,
+      "titleFa": "عید سعید فطر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۱ شوال ۱۴۴۶ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040112,
+      "titleFa": "تعطیل به مناسبت عید سعید فطر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۲ شوال ۱۴۴۶ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040204,
+      "titleFa": "شهادت امام جعفر صادق (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۲۵ شوال ۱۴۴۶ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040316,
+      "titleFa": "عید سعید قربان",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۱۰ ذی‌الحجه ۱۴۴۶ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040324,
+      "titleFa": "عید سعید غدیر خم",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۱۸ ذی‌الحجه ۱۴۴۶ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040414,
+      "titleFa": "تاسوعای حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۹ محرم ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040415,
+      "titleFa": "عاشورای حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۱۰ محرم ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040523,
+      "titleFa": "اربعین حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۲۰ صفر ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040531,
+      "titleFa": "رحلت حضرت رسول اکرم (ص) و شهادت امام حسن مجتبی (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۲۸ صفر ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040602,
+      "titleFa": "شهادت حضرت امام رضا (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۳۰ صفر ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040610,
+      "titleFa": "شهادت امام حسن عسکری (ع) و آغاز امامت حضرت ولی‌عصر (عج)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۸ ربیع‌الاول ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040619,
+      "titleFa": "ولادت حضرت رسول اکرم (ص) و امام جعفر صادق (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۱۷ ربیع‌الاول ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14040903,
+      "titleFa": "شهادت حضرت فاطمه زهرا (س)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۳ جمادی‌الثانی ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14041013,
+      "titleFa": "ولادت حضرت امام علی (ع) و روز پدر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۱۳ رجب ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14041027,
+      "titleFa": "مبعث حضرت رسول اکرم (ص)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۲۷ رجب ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14041115,
+      "titleFa": "ولادت حضرت قائم (عج) و جشن نیمه شعبان",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۱۵ شعبان ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14041220,
+      "titleFa": "شهادت حضرت علی (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 0,
+      "noteFa": "۲۱ رمضان ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۴ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050101,
+      "titleFa": "عید سعید فطر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۱ شوال ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050102,
+      "titleFa": "تعطیل به مناسبت عید سعید فطر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۲ شوال ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050125,
+      "titleFa": "شهادت امام جعفر صادق (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۵ شوال ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050306,
+      "titleFa": "عید سعید قربان",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۰ ذی‌الحجه ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050314,
+      "titleFa": "عید سعید غدیر خم",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۸ ذی‌الحجه ۱۴۴۷ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050403,
+      "titleFa": "تاسوعای حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۹ محرم ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050404,
+      "titleFa": "عاشورای حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۰ محرم ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050513,
+      "titleFa": "اربعین حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۰ صفر ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050521,
+      "titleFa": "رحلت حضرت رسول اکرم (ص) و شهادت امام حسن مجتبی (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۸ صفر ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050522,
+      "titleFa": "شهادت حضرت امام رضا (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "آخر صفر (۲۹ صفر) ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050530,
+      "titleFa": "شهادت امام حسن عسکری (ع) و آغاز امامت حضرت ولی‌عصر (عج)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۸ ربیع‌الاول ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050608,
+      "titleFa": "ولادت حضرت رسول اکرم (ص) و امام جعفر صادق (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۷ ربیع‌الاول ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14050822,
+      "titleFa": "شهادت حضرت فاطمه زهرا (س)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۳ جمادی‌الثانی ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14051002,
+      "titleFa": "ولادت حضرت امام علی (ع) و روز پدر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۳ رجب ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14051016,
+      "titleFa": "مبعث حضرت رسول اکرم (ص)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۷ رجب ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14051104,
+      "titleFa": "ولادت حضرت قائم (عج) و جشن نیمه شعبان",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۵ شعبان ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14051209,
+      "titleFa": "شهادت حضرت علی (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۱ رمضان ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14051219,
+      "titleFa": "عید سعید فطر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۱ شوال ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14051220,
+      "titleFa": "تعطیل به مناسبت عید سعید فطر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "OFFICIAL_VERIFIED",
+      "isLunarTentative": false,
+      "uncertaintyDays": 1,
+      "noteFa": "۲ شوال ۱۴۴۸ هجری قمری — ثبت‌شده در تقویم رسمی ۱۴۰۵ (تابع رؤیت هلال ماه)",
+      "sourceAuthority": "مرکز تقویم مؤسسه ژئوفیزیک دانشگاه تهران (IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060114,
+      "titleFa": "شهادت امام جعفر صادق (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۵ شوال ۱۴۴۸ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060227,
+      "titleFa": "عید سعید قربان",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۰ ذی‌الحجه ۱۴۴۸ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060304,
+      "titleFa": "عید سعید غدیر خم",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۸ ذی‌الحجه ۱۴۴۸ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060324,
+      "titleFa": "تاسوعای حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۹ محرم ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060325,
+      "titleFa": "عاشورای حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۰ محرم ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060503,
+      "titleFa": "اربعین حسینی",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۰ صفر ۱۴۴۹ هجری قمری — برآورد غیرقطعی سال ۱۴۰۶ (در برخی گزارش‌ها ۲ یا ۳ مرداد، تابع رؤیت هلال ±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060511,
+      "titleFa": "رحلت حضرت رسول اکرم (ص) و شهادت امام حسن مجتبی (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۸ صفر ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060512,
+      "titleFa": "شهادت حضرت امام رضا (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "آخر صفر ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060520,
+      "titleFa": "شهادت امام حسن عسکری (ع) و آغاز امامت حضرت ولی‌عصر (عج)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۸ ربیع‌الاول ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060529,
+      "titleFa": "ولادت حضرت رسول اکرم (ص) و امام جعفر صادق (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۷ ربیع‌الاول ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060811,
+      "titleFa": "شهادت حضرت فاطمه زهرا (س)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۳ جمادی‌الثانی ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14060921,
+      "titleFa": "ولادت حضرت امام علی (ع) و روز پدر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۳ رجب ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14061005,
+      "titleFa": "مبعث حضرت رسول اکرم (ص)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۷ رجب ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14061023,
+      "titleFa": "ولادت حضرت قائم (عج) و جشن نیمه شعبان",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۱۵ شعبان ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14061128,
+      "titleFa": "شهادت حضرت علی (ع)",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۲۱ رمضان ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14061208,
+      "titleFa": "عید سعید فطر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۱ شوال ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    },
+    {
+      "jalaliDateInt": 14061209,
+      "titleFa": "تعطیل به مناسبت عید سعید فطر",
+      "calendarOrigin": "LUNAR_HIJRI",
+      "trustLevel": "PROJECTED_LUNAR_TENTATIVE",
+      "isLunarTentative": true,
+      "uncertaintyDays": 1,
+      "noteFa": "۲ شوال ۱۴۴۹ هجری قمری — برآورد/گزارش غیرقطعی سال ۱۴۰۶ و تابع رؤیت هلال ماه (±۱ روز)",
+      "sourceAuthority": "گزارش‌های منتشرشده تقویم ۱۴۰۶ (در انتظار راستی‌آزمایی مستقیم PDF رسمی IGUT)"
+    }
+  ],
+  "leapYearOverrides": []
+}

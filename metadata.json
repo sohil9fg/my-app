@@ -1,0 +1,6 @@
+{
+  "name": "هدفمند",
+  "description": "دستیار هوشمند، شخصی‌سازی‌شده و آفلاین‌محور مدیریت تحصیل، برنامه‌ریزی، تقویم شمسی، شناخت الگوی یادگیری و پژوهش علمی دانش‌آموزان متوسطه",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

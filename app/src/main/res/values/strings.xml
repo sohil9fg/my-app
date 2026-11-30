@@ -1,0 +1,70 @@
+<resources>
+    <string name="app_name">هدفمند</string>
+    <string name="app_subtitle">دستیار هوشمند، شخصی و آفلاین‌محور تحصیل</string>
+    <string name="phase_one_badge">نسخه پایه — مرحله اول (اسکلت معماری)</string>
+
+    <!-- Bottom Navigation Labels -->
+    <string name="nav_home">خانه</string>
+    <string name="nav_calendar">تقویم</string>
+    <string name="nav_assignments">تکالیف</string>
+    <string name="nav_smart">هوشمند</string>
+    <string name="nav_profile">پروفایل</string>
+
+    <!-- Home Screen -->
+    <string name="home_greeting_title">به هدفمند خوش آمدید</string>
+    <string name="home_greeting_body">محیط یادگیری راست‌به‌چپ، ۱۰۰٪ آفلاین و بدون سرور برای دانش‌آموزان متوسطه اول و دوم آماده است.</string>
+    <string name="home_quick_access_title">دسترسی سریع به بخش‌ها</string>
+    <string name="home_foundation_title">وضعیت زیرساخت مرحله اول</string>
+    <string name="home_foundation_offline">۱۰۰٪ آفلاین و بدون سرور اختصاصی</string>
+    <string name="home_foundation_privacy">بدون Firebase و بدون کلید API داخلی</string>
+    <string name="home_foundation_rtl">چیدمان فارسی راست‌به‌چپ با فونت وزیرمتن</string>
+    <string name="home_foundation_workmanager">آماده برای زمان‌بندی محلی با WorkManager</string>
+    <string name="home_banner_cd">بنر محیط مطالعه هدفمند</string>
+
+    <!-- Calendar Screen -->
+    <string name="calendar_title">تقویم شمسی</string>
+    <string name="calendar_subtitle">موتور تبدیل تاریخ جلالی و تعطیلات رسمی (Asia/Tehran)</string>
+    <string name="calendar_phase_notice_title">اسکلت تقویم آماده توسعه مرحله دوم است</string>
+    <string name="calendar_phase_notice_body">در مرحله دوم، موتور تقویم شمسی نجومی (مؤسسه ژئوفیزیک)، بسته‌های تعطیلات ۱۴۰۴ تا ۱۴۰۶ و تشخیص تداخل زمانی کلاس‌ها و امتحانات به این صفحه متصل می‌شوند.</string>
+    <string name="weekday_sat">ش</string>
+    <string name="weekday_sun">ی</string>
+    <string name="weekday_mon">د</string>
+    <string name="weekday_tue">س</string>
+    <string name="weekday_wed">چ</string>
+    <string name="weekday_thu">پ</string>
+    <string name="weekday_fri">ج</string>
+
+    <!-- Assignments Screen -->
+    <string name="assignments_title">تکالیف و امتحانات</string>
+    <string name="assignments_subtitle">مدیریت تکالیف درسی، آزمون‌ها و پیوست‌های تصویری</string>
+    <string name="filter_all">همه</string>
+    <string name="filter_homework">تکالیف</string>
+    <string name="filter_exams">امتحانات</string>
+    <string name="assignments_empty_title">هنوز تکلیف یا امتحانی ثبت نشده است</string>
+    <string name="assignments_empty_body">ذخیره‌سازی محلی Room، پیوست‌های تصویری و یادآورهای WorkManager طبق طرح فنی نسخه ۱.۵ در مرحله دوم به این بخش اضافه می‌شوند.</string>
+
+    <!-- Smart Screen -->
+    <string name="smart_title">بخش هوشمند</string>
+    <string name="smart_subtitle">برنامه‌ریزی تطبیقی، شناخت الگوی یادگیری و پژوهش علمی</string>
+    <string name="smart_scope_title">مرزهای شفاف مرحله اول</string>
+    <string name="smart_scope_body">در این مرحله تنها اسکلت رابط کاربری و ناوبری ساخته شده است. دستیار قاعده‌محور فارسی، حافظه الگوی یادگیری، نگهبان منابع رم/دما و موتور پژوهش علمی در مراحل بعدی و بدون اتصال اجباری به سرور پیاده‌سازی می‌شوند.</string>
+    <string name="smart_pillar_planner_title">برنامه‌ریز هوشمند روزانه</string>
+    <string name="smart_pillar_planner_desc">تولید برنامه متناسب با کلاس‌ها، امتحانات و حفظ نسخه پایه برای مقایسه.</string>
+    <string name="smart_pillar_memory_title">حافظه الگوی یادگیری</string>
+    <string name="smart_pillar_memory_desc">یادگیری بازه طلایی تمرکز و دقت تخمین زمان دانش‌آموز به صورت محلی.</string>
+    <string name="smart_pillar_research_title">پژوهش علمی با دروازه رضایت</string>
+    <string name="smart_pillar_research_desc">آماده‌سازی بسته پژوهش و ثبت اجازه پیشینی پیش از هرگونه ارسال اختیاری.</string>
+
+    <!-- Profile Screen -->
+    <string name="profile_title">پروفایل و تنظیمات</string>
+    <string name="profile_subtitle">ظاهر برنامه، حریم خصوصی و مشخصات فنی</string>
+    <string name="profile_theme_section">حالت نمایش (ذخیره در DataStore)</string>
+    <string name="theme_system">مطابق سیستم</string>
+    <string name="theme_light">پوسته روشن</string>
+    <string name="theme_dark">پوسته تاریک</string>
+    <string name="profile_security_title">تضمین‌های حریم خصوصی مرحله اول</string>
+    <string name="profile_security_body">پشتیبان‌گیری خودکار ابری اندروید غیرفعال است (allowBackup=false)، هیچ کلید API داخلی وجود ندارد و تمامی وابستگی‌های Firebase حذف شده‌اند.</string>
+    <string name="profile_tech_package">شناسه بسته: com.hadafmand.app</string>
+    <string name="profile_tech_spec">مبنای معماری: طرح فنی هدفمند نسخه ۱.۵</string>
+    <string name="profile_logo_cd">نشان اپلیکیشن هدفمند</string>
+</resources>
