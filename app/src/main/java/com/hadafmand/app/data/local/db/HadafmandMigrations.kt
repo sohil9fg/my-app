@@ -15,6 +15,20 @@ data class ForeignKeyViolation(
 )
 
 /**
+ * Describes a foreign key constraint declared on [childTable] that references [parentTable].
+ * Used by [HadafmandMigrations.findIncomingForeignKeyReferences] to prevent unsafe parent-table
+ * rebuilds while foreign key constraints are active.
+ */
+data class IncomingForeignKeyReference(
+    val childTable: String,
+    val parentTable: String,
+    val fromColumn: String,
+    val toColumn: String,
+    val onDeleteAction: String,
+    val onUpdateAction: String
+)
+
+/**
  * Raised when a migration or post-migration verification detects a broken foreign key, missing
  * integrity trigger/index, unexpected row loss during table rebuild, or invalid migration registry.
  *
@@ -112,65 +126,265 @@ object HadafmandMigrations {
     val ALL_MIGRATIONS: Array<Migration> = emptyArray()
 
     /**
-     * Validates that a migration registry is strictly forward-only, free of duplicate transitions,
-     * does not exceed [currentSchemaVersion], and provides a reachable path from version 1 to
-     * [currentSchemaVersion].
+     * Validates that a migration registry forms **strictly one** unambiguous, forward-only,
+     * acyclic migration chain from [initialSchemaVersion] (default `1`) to [currentSchemaVersion],
+     * with zero unused, disconnected, parallel, duplicate, cyclic, or dead-end migrations.
+     *
+     * Special baseline case:
+     * - When [currentSchemaVersion] == [initialSchemaVersion] (currently Schema v1 -> v1),
+     *   an empty registry is valid and any registered migration is rejected.
+     *
+     * Rejected graph defects (all throwing [DatabaseMigrationIntegrityException]):
+     * 1. Self-loop (`startVersion == endVersion`).
+     * 2. Versions outside `[initialSchemaVersion..currentSchemaVersion]`.
+     * 3. Duplicate / parallel migrations sharing the same `(startVersion, endVersion)`.
+     * 4. Cycles in the migration graph (e.g., `1 -> 2 -> 1` or `1 -> 2 -> 3 -> 1`).
+     * 5. Downgrade / reverse migrations (`endVersion < startVersion`).
+     * 6. Missing path / gap failing to reach [currentSchemaVersion] from [initialSchemaVersion].
+     * 7. Dead-end branches that diverge from the chain without reaching [currentSchemaVersion].
+     * 8. Disconnected / orphan migrations unreachable from [initialSchemaVersion].
+     * 9. Ambiguous / multiple valid paths from [initialSchemaVersion] to [currentSchemaVersion].
      */
     fun validateMigrationRegistry(
         migrations: Array<Migration> = ALL_MIGRATIONS,
-        currentSchemaVersion: Int = HadafmandDatabase.SCHEMA_VERSION
+        currentSchemaVersion: Int = HadafmandDatabase.SCHEMA_VERSION,
+        initialSchemaVersion: Int = 1
     ) {
-        require(currentSchemaVersion >= 1) {
-            "currentSchemaVersion must be >= 1, got $currentSchemaVersion"
+        if (initialSchemaVersion < 1) {
+            throw DatabaseMigrationIntegrityException(
+                "initialSchemaVersion must be >= 1, got $initialSchemaVersion"
+            )
+        }
+        if (currentSchemaVersion < initialSchemaVersion) {
+            throw DatabaseMigrationIntegrityException(
+                "currentSchemaVersion ($currentSchemaVersion) must be >= initialSchemaVersion ($initialSchemaVersion)"
+            )
+        }
+
+        if (currentSchemaVersion == initialSchemaVersion) {
+            if (migrations.isNotEmpty()) {
+                val edgeList = migrations.joinToString { "${it.startVersion} -> ${it.endVersion}" }
+                throw DatabaseMigrationIntegrityException(
+                    "Schema version $currentSchemaVersion requires an empty migration registry, but found: [$edgeList]"
+                )
+            }
+            return
+        }
+
+        if (migrations.isEmpty()) {
+            throw DatabaseMigrationIntegrityException(
+                "No migrations registered to reach schema version $currentSchemaVersion from version $initialSchemaVersion"
+            )
         }
 
         val seenEdges = mutableSetOf<Pair<Int, Int>>()
-        val adjacency = mutableMapOf<Int, MutableSet<Int>>()
+        val rawAdjacency = mutableMapOf<Int, MutableList<Int>>()
+        val allNodes = mutableSetOf<Int>()
 
+        // Phase 1: Validate individual version bounds, self-loops, and exact duplicate/parallel edges.
         for (migration in migrations) {
-            if (migration.startVersion < 1 || migration.endVersion <= migration.startVersion) {
+            val start = migration.startVersion
+            val end = migration.endVersion
+
+            if (start == end) {
                 throw DatabaseMigrationIntegrityException(
-                    "Invalid migration version range ${migration.startVersion} -> ${migration.endVersion}"
+                    "Invalid self-loop migration $start -> $end (startVersion and endVersion must differ)"
                 )
             }
-            if (migration.endVersion > currentSchemaVersion) {
+            if (start < initialSchemaVersion || end < initialSchemaVersion) {
                 throw DatabaseMigrationIntegrityException(
-                    "Migration ${migration.startVersion} -> ${migration.endVersion} exceeds current schema version $currentSchemaVersion"
+                    "Invalid migration $start -> $end: versions must be >= initialSchemaVersion ($initialSchemaVersion)"
                 )
             }
-            val edge = migration.startVersion to migration.endVersion
+            if (start > currentSchemaVersion || end > currentSchemaVersion) {
+                throw DatabaseMigrationIntegrityException(
+                    "Invalid migration $start -> $end: versions exceed currentSchemaVersion ($currentSchemaVersion)"
+                )
+            }
+
+            val edge = start to end
             if (!seenEdges.add(edge)) {
                 throw DatabaseMigrationIntegrityException(
-                    "Duplicate migration registered for version transition ${edge.first} -> ${edge.second}"
+                    "Duplicate/parallel migration registered for version transition $start -> $end"
                 )
             }
-            adjacency.getOrPut(migration.startVersion) { mutableSetOf() }.add(migration.endVersion)
+
+            rawAdjacency.getOrPut(start) { mutableListOf() }.add(end)
+            allNodes += start
+            allNodes += end
         }
 
-        if (currentSchemaVersion == 1 && migrations.isNotEmpty()) {
-            throw DatabaseMigrationIntegrityException(
-                "Schema version 1 must not register migrations in ALL_MIGRATIONS"
-            )
+        // Phase 2: Explicit 3-color DFS cycle detection across all registered nodes.
+        detectCycleOrThrow(allNodes = allNodes, adjacency = rawAdjacency)
+
+        // Phase 3: Enforce strict forward-only transitions (no downgrades/reverse edges).
+        for (migration in migrations) {
+            if (migration.endVersion < migration.startVersion) {
+                throw DatabaseMigrationIntegrityException(
+                    "Downgrade/reverse migration ${migration.startVersion} -> ${migration.endVersion} is strictly forbidden"
+                )
+            }
         }
 
-        if (currentSchemaVersion > 1) {
-            val visited = mutableSetOf<Int>()
-            val queue = ArrayDeque<Int>()
-            queue.add(1)
-            visited.add(1)
-            while (queue.isNotEmpty()) {
-                val current = queue.removeFirst()
-                if (current == currentSchemaVersion) return
-                for (next in adjacency[current].orEmpty()) {
-                    if (visited.add(next)) {
-                        queue.add(next)
-                    }
-                }
+        // Phase 4: Build deterministic forward and reverse adjacency maps.
+        val forwardAdjacency = rawAdjacency.mapValues { (_, targets) -> targets.sorted() }
+        val reverseAdjacency = mutableMapOf<Int, MutableList<Int>>()
+        for ((from, targets) in forwardAdjacency) {
+            for (to in targets) {
+                reverseAdjacency.getOrPut(to) { mutableListOf() }.add(from)
+            }
+        }
+
+        val forwardReachable = collectReachableNodes(initialSchemaVersion, forwardAdjacency)
+        val backwardReachable = collectReachableNodes(currentSchemaVersion, reverseAdjacency)
+
+        // Phase 5: Ensure target schema version is reachable from initialSchemaVersion.
+        if (currentSchemaVersion !in forwardReachable) {
+            val disconnected = migrations
+                .filter { it.startVersion !in forwardReachable }
+                .map { "${it.startVersion} -> ${it.endVersion}" }
+            val extraDetail = if (disconnected.isNotEmpty()) {
+                "; disconnected migration(s): $disconnected"
+            } else {
+                ""
             }
             throw DatabaseMigrationIntegrityException(
-                "No valid migration chain reaches schema version $currentSchemaVersion from version 1"
+                "No valid migration path reaches schema version $currentSchemaVersion from version $initialSchemaVersion$extraDetail"
             )
         }
+
+        // Phase 6: Reject disconnected / orphan migrations not reachable from initialSchemaVersion.
+        val disconnectedEdges = migrations
+            .filter { it.startVersion !in forwardReachable }
+            .map { "${it.startVersion} -> ${it.endVersion}" }
+        if (disconnectedEdges.isNotEmpty()) {
+            throw DatabaseMigrationIntegrityException(
+                "Disconnected migration(s) unreachable from version $initialSchemaVersion: $disconnectedEdges"
+            )
+        }
+
+        // Phase 7: Reject dead-end branches reachable from initialSchemaVersion that never reach currentSchemaVersion.
+        val deadEndEdges = migrations
+            .filter { it.startVersion in forwardReachable && it.endVersion !in backwardReachable }
+            .map { "${it.startVersion} -> ${it.endVersion}" }
+        if (deadEndEdges.isNotEmpty()) {
+            throw DatabaseMigrationIntegrityException(
+                "Dead-end migration branch(es) that do not reach schema version $currentSchemaVersion: $deadEndEdges"
+            )
+        }
+
+        // Phase 8: Verify there is strictly ONE unambiguous path from initialSchemaVersion to currentSchemaVersion.
+        val discoveredPaths = findDistinctPathsUpToLimit(
+            start = initialSchemaVersion,
+            target = currentSchemaVersion,
+            adjacency = forwardAdjacency,
+            maxPaths = 2
+        )
+        if (discoveredPaths.size > 1) {
+            val formattedPaths = discoveredPaths.joinToString(" and ") { path ->
+                path.joinToString(" -> ", prefix = "[", postfix = "]")
+            }
+            throw DatabaseMigrationIntegrityException(
+                "Ambiguous migration registry: multiple valid paths reach schema version $currentSchemaVersion " +
+                    "from version $initialSchemaVersion: $formattedPaths"
+            )
+        }
+        if (discoveredPaths.isEmpty()) {
+            throw DatabaseMigrationIntegrityException(
+                "No valid migration path reaches schema version $currentSchemaVersion from version $initialSchemaVersion"
+            )
+        }
+
+        // Final invariant: every registered migration must lie on the single unique chain.
+        val uniquePath = discoveredPaths.first()
+        val uniqueChainEdges = uniquePath.zipWithNext().toSet()
+        val extraneousEdges = migrations
+            .filter { (it.startVersion to it.endVersion) !in uniqueChainEdges }
+            .map { "${it.startVersion} -> ${it.endVersion}" }
+        if (extraneousEdges.isNotEmpty()) {
+            throw DatabaseMigrationIntegrityException(
+                "Extraneous migration(s) outside the unique chain ${uniquePath.joinToString(" -> ")}: $extraneousEdges"
+            )
+        }
+    }
+
+    private fun detectCycleOrThrow(
+        allNodes: Set<Int>,
+        adjacency: Map<Int, List<Int>>
+    ) {
+        // 0 = UNVISITED, 1 = VISITING (on current recursion stack), 2 = VISITED
+        val state = mutableMapOf<Int, Int>()
+        val stack = mutableListOf<Int>()
+
+        fun dfs(node: Int) {
+            state[node] = 1
+            stack.add(node)
+            for (next in adjacency[node].orEmpty().sorted()) {
+                when (state[next] ?: 0) {
+                    1 -> {
+                        val cycleStartIdx = stack.indexOf(next)
+                        val cyclePath = stack.subList(cycleStartIdx, stack.size) + next
+                        throw DatabaseMigrationIntegrityException(
+                            "Cycle detected in migration registry: ${cyclePath.joinToString(" -> ")}"
+                        )
+                    }
+                    0 -> dfs(next)
+                }
+            }
+            stack.removeAt(stack.lastIndex)
+            state[node] = 2
+        }
+
+        for (node in allNodes.sorted()) {
+            if ((state[node] ?: 0) == 0) {
+                dfs(node)
+            }
+        }
+    }
+
+    private fun collectReachableNodes(
+        start: Int,
+        adjacency: Map<Int, List<Int>>
+    ): Set<Int> {
+        val visited = mutableSetOf(start)
+        val queue = ArrayDeque<Int>()
+        queue.add(start)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (next in adjacency[current].orEmpty()) {
+                if (visited.add(next)) {
+                    queue.add(next)
+                }
+            }
+        }
+        return visited
+    }
+
+    private fun findDistinctPathsUpToLimit(
+        start: Int,
+        target: Int,
+        adjacency: Map<Int, List<Int>>,
+        maxPaths: Int
+    ): List<List<Int>> {
+        val results = mutableListOf<List<Int>>()
+        val currentPath = mutableListOf(start)
+
+        fun dfs(node: Int) {
+            if (results.size >= maxPaths) return
+            if (node == target) {
+                results.add(currentPath.toList())
+                return
+            }
+            for (next in adjacency[node].orEmpty()) {
+                if (results.size >= maxPaths) return
+                currentPath.add(next)
+                dfs(next)
+                currentPath.removeAt(currentPath.lastIndex)
+            }
+        }
+
+        dfs(start)
+        return results
     }
 
     /**
@@ -294,18 +508,77 @@ object HadafmandMigrations {
     }
 
     /**
-     * Executes a data-preserving SQLite Table Rebuild inside an active migration transaction:
-     * 1. Validates table identifiers to prevent malformed SQL.
-     * 2. Counts rows in [tableName] before rebuild.
-     * 3. Creates [tempTableName] with the target schema ([createTempTableSql]).
-     * 4. Copies all rows using [copyDataSql].
-     * 5. Verifies row count preservation when [verifyRowCountPreserved] is true (aborts before
-     *    dropping [tableName] if any row would be lost).
-     * 6. Drops [tableName] and atomically renames [tempTableName] to [tableName].
-     * 7. Recreates any table-scoped standard indexes ([recreateStandardIndexesSql]).
+     * Inspects live SQLite metadata (`sqlite_master` + `PRAGMA foreign_key_list`) and returns all
+     * foreign key constraints across all user tables that reference [targetTableName] (including
+     * self-referencing foreign keys).
+     */
+    fun findIncomingForeignKeyReferences(
+        db: SupportSQLiteDatabase,
+        targetTableName: String
+    ): List<IncomingForeignKeyReference> {
+        requireValidSqlIdentifier(targetTableName, "targetTableName")
+        val userTables = queryMasterNames(
+            db = db,
+            sql = """
+                SELECT name FROM sqlite_master
+                WHERE type = 'table'
+                  AND name NOT LIKE 'sqlite_%'
+                  AND name NOT IN ('android_metadata', 'room_master_table')
+            """.trimIndent()
+        ).sorted()
+
+        val incoming = mutableListOf<IncomingForeignKeyReference>()
+        for (childTable in userTables) {
+            if (!SAFE_SQL_IDENTIFIER_REGEX.matches(childTable)) continue
+            db.query("PRAGMA foreign_key_list($childTable)").use { cursor ->
+                val tableIdx = cursor.getColumnIndexOrThrow("table")
+                val fromIdx = cursor.getColumnIndexOrThrow("from")
+                val toIdx = cursor.getColumnIndexOrThrow("to")
+                val onUpdateIdx = cursor.getColumnIndexOrThrow("on_update")
+                val onDeleteIdx = cursor.getColumnIndexOrThrow("on_delete")
+                while (cursor.moveToNext()) {
+                    val referencedTable = cursor.getString(tableIdx)
+                    if (referencedTable.equals(targetTableName, ignoreCase = true)) {
+                        incoming += IncomingForeignKeyReference(
+                            childTable = childTable,
+                            parentTable = referencedTable,
+                            fromColumn = cursor.getString(fromIdx),
+                            toColumn = cursor.getString(toIdx) ?: "",
+                            onDeleteAction = cursor.getString(onDeleteIdx) ?: "NO ACTION",
+                            onUpdateAction = cursor.getString(onUpdateIdx) ?: "NO ACTION"
+                        )
+                    }
+                }
+            }
+        }
+        return incoming
+    }
+
+    /**
+     * Executes a data-preserving SQLite Table Rebuild inside an active migration transaction for
+     * **leaf or standalone tables only** (tables with zero incoming Foreign Key references).
      *
-     * Callers using [executeSafeMigration] automatically get [HadafmandDatabaseIntegrity.install]
-     * and `PRAGMA foreign_key_check` executed immediately after rebuild.
+     * Explicit Parent-Table Safety Restriction (Phase 3 Sub-phase A):
+     * - Before executing ANY destructive DDL (`CREATE`, `INSERT`, `DROP`, `RENAME`), this function
+     *   inspects live `PRAGMA foreign_key_list` across all tables via
+     *   [findIncomingForeignKeyReferences].
+     * - If ANY table (including [tableName] itself) declares a Foreign Key referencing [tableName],
+     *   the rebuild is **immediately aborted** with [DatabaseMigrationIntegrityException] BEFORE
+     *   any mutation occurs. Dropping a parent table inside an active transaction while
+     *   `PRAGMA foreign_keys = ON` is unsafe (and toggling `PRAGMA foreign_keys = OFF` inside an
+     *   active SQLite transaction is ignored by SQLite). Parent-table rebuilds in future schema
+     *   versions require a dedicated, separately verified out-of-transaction migration protocol.
+     *
+     * Safety protocol for eligible leaf/standalone tables:
+     * 1. Requires an active transaction (`db.inTransaction()`) and writable database.
+     * 2. Validates SQL identifiers and ensures [tempTableName] does not collide with an existing table.
+     * 3. Verifies zero incoming Foreign Key references to [tableName].
+     * 4. Counts rows in [tableName] before rebuild.
+     * 5. Creates [tempTableName] with [createTempTableSql], verifies creation, and copies rows via [copyDataSql].
+     * 6. Verifies row count preservation when [verifyRowCountPreserved] is true (aborts BEFORE
+     *    dropping [tableName] if any row would be lost).
+     * 7. Drops [tableName], renames [tempTableName] to [tableName], and recreates standard indexes.
+     * 8. Executes `PRAGMA foreign_key_check` via [verifyForeignKeyIntegrity] to guarantee zero FK violations.
      */
     fun rebuildTableSafely(
         db: SupportSQLiteDatabase,
@@ -321,14 +594,47 @@ object HadafmandMigrations {
         require(tableName != tempTableName) {
             "tempTableName must differ from tableName ('$tableName')"
         }
-        require(hasTable(db, tableName)) {
-            "Cannot rebuild missing table '$tableName'"
+        require(!db.isReadOnly) {
+            "Cannot rebuild table '$tableName' on a read-only database"
+        }
+        if (!db.inTransaction()) {
+            throw DatabaseMigrationIntegrityException(
+                "rebuildTableSafely for '$tableName' must be executed inside an active transaction or executeSafeMigration"
+            )
+        }
+        if (!hasTable(db, tableName)) {
+            throw DatabaseMigrationIntegrityException(
+                "Cannot rebuild missing table '$tableName'"
+            )
+        }
+        if (hasTable(db, tempTableName)) {
+            throw DatabaseMigrationIntegrityException(
+                "Temporary rebuild table '$tempTableName' already exists; refusing to drop an existing table"
+            )
+        }
+
+        // Pre-flight Foreign Key dependency guard: strictly forbid unsafe parent-table rebuilds.
+        val incomingRefs = findIncomingForeignKeyReferences(db, tableName)
+        if (incomingRefs.isNotEmpty()) {
+            val details = incomingRefs.joinToString("; ") { ref ->
+                "${ref.childTable}.${ref.fromColumn} -> ${ref.parentTable}.${ref.toColumn} (ON DELETE ${ref.onDeleteAction})"
+            }
+            throw DatabaseMigrationIntegrityException(
+                "Unsafe parent-table rebuild blocked for '$tableName': referenced by ${incomingRefs.size} " +
+                    "incoming Foreign Key(s) [$details]. Dropping a parent table inside an active transaction " +
+                    "while foreign keys are enforced is prohibited; parent-table rebuilds require a dedicated, " +
+                    "separately verified migration protocol."
+            )
         }
 
         val originalCount = countTableRows(db, tableName)
 
-        db.execSQL("DROP TABLE IF EXISTS $tempTableName")
         db.execSQL(createTempTableSql)
+        if (!hasTable(db, tempTableName)) {
+            throw DatabaseMigrationIntegrityException(
+                "createTempTableSql did not create expected temporary table '$tempTableName' for rebuild of '$tableName'"
+            )
+        }
         db.execSQL(copyDataSql)
 
         if (verifyRowCountPreserved) {
@@ -346,6 +652,8 @@ object HadafmandMigrations {
         for (indexSql in recreateStandardIndexesSql) {
             db.execSQL(indexSql)
         }
+
+        verifyForeignKeyIntegrity(db)
     }
 
     /**
