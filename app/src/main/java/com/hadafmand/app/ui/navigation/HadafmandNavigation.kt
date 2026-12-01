@@ -45,6 +45,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.hadafmand.app.R
 import com.hadafmand.app.core.preferences.AppThemeMode
+import com.hadafmand.app.ui.onboarding.OnboardingCallbacks
+import com.hadafmand.app.ui.onboarding.OnboardingGateStatus
+import com.hadafmand.app.ui.onboarding.OnboardingLoadingScreen
+import com.hadafmand.app.ui.onboarding.OnboardingScreen
+import com.hadafmand.app.ui.onboarding.OnboardingUiState
 import com.hadafmand.app.ui.screens.AssignmentsScreen
 import com.hadafmand.app.ui.screens.CalendarScreen
 import com.hadafmand.app.ui.screens.HomeScreen
@@ -93,6 +98,43 @@ enum class HadafmandDestination(
         unselectedIcon = Icons.Outlined.Person,
         navTestTag = "nav_item_profile"
     )
+}
+
+/**
+ * Top-level root gate deciding cleanly between [OnboardingLoadingScreen], [OnboardingScreen],
+ * and the 5-tab [HadafmandAppShell] without flashing the wrong destination while Room loads.
+ */
+@Composable
+fun HadafmandRoot(
+    onboardingUiState: OnboardingUiState,
+    onboardingCallbacks: OnboardingCallbacks,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    navController: NavHostController = rememberNavController()
+) {
+    when (onboardingUiState.status) {
+        OnboardingGateStatus.Loading -> {
+            OnboardingLoadingScreen()
+        }
+
+        OnboardingGateStatus.OnboardingRequired,
+        OnboardingGateStatus.OnboardingInProgress,
+        OnboardingGateStatus.Saving,
+        is OnboardingGateStatus.Error -> {
+            OnboardingScreen(
+                uiState = onboardingUiState,
+                callbacks = onboardingCallbacks
+            )
+        }
+
+        OnboardingGateStatus.Completed -> {
+            HadafmandAppShell(
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
+                navController = navController
+            )
+        }
+    }
 }
 
 @Composable

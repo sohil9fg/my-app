@@ -5,6 +5,7 @@ import com.hadafmand.app.core.calendar.JalaliCalendarEngine
 import com.hadafmand.app.core.calendar.SchoolClock
 import com.hadafmand.app.core.holidays.HolidayPackLoadState
 import com.hadafmand.app.core.holidays.OfficialHolidayPackManager
+import com.hadafmand.app.core.preferences.StudyPreferencesRepository
 import com.hadafmand.app.core.preferences.ThemePreferencesRepository
 import com.hadafmand.app.data.local.db.HadafmandDatabase
 import com.hadafmand.app.data.repository.AcademicRepository
@@ -12,6 +13,7 @@ import com.hadafmand.app.data.repository.AttachmentRepository
 import com.hadafmand.app.data.repository.MetadataRepository
 import com.hadafmand.app.data.repository.ReminderRepository
 import com.hadafmand.app.data.repository.StudyPlanRepository
+import com.hadafmand.app.domain.onboarding.CompleteOnboardingUseCase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,10 @@ class AppContainer(
 
     val themePreferencesRepository: ThemePreferencesRepository by lazy {
         ThemePreferencesRepository(applicationContext)
+    }
+
+    val studyPreferencesRepository: StudyPreferencesRepository by lazy {
+        StudyPreferencesRepository(applicationContext)
     }
 
     val jalaliCalendarEngine: JalaliCalendarEngine by lazy {
@@ -112,6 +118,14 @@ class AppContainer(
             database = hadafmandDatabase,
             attachmentDao = hadafmandDatabase.attachmentDao(),
             systemMetadataDao = hadafmandDatabase.systemMetadataDao(),
+            schoolClock = schoolClock
+        )
+    }
+
+    val completeOnboardingUseCase: CompleteOnboardingUseCase by lazy {
+        CompleteOnboardingUseCase(
+            metadataRepository = metadataRepository,
+            studyPreferencesRepository = studyPreferencesRepository,
             schoolClock = schoolClock
         )
     }

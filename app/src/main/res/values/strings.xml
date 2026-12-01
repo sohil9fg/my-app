@@ -67,4 +67,62 @@
     <string name="profile_tech_package">شناسه بسته: com.hadafmand.app</string>
     <string name="profile_tech_spec">مبنای معماری: طرح فنی هدفمند نسخه ۱.۵</string>
     <string name="profile_logo_cd">نشان اپلیکیشن هدفمند</string>
+
+    <!-- Phase 3 Sub-phase B: Onboarding -->
+    <string name="onboarding_loading_title">در حال آماده‌سازی هدفمند…</string>
+    <string name="onboarding_loading_subtitle">بررسی اطلاعات ذخیره‌شده به‌صورت کاملاً آفلاین</string>
+    <string name="onboarding_welcome_badge">راه‌اندازی اولیه آفلاین</string>
+    <string name="onboarding_step_progress">مرحله %1$d از %2$d</string>
+
+    <string name="onboarding_step1_title">مشخصات تحصیلی شما</string>
+    <string name="onboarding_step1_subtitle">برای شخصی‌سازی برنامه مطالعه، ابتدا مشخصات پایه خود را وارد کنید.</string>
+    <string name="onboarding_step2_title">سال تحصیلی و هدف مطالعه</string>
+    <string name="onboarding_step2_subtitle">میزان هدف روزانه و بازه زمانی دلخواه مطالعه خود را تعیین کنید.</string>
+    <string name="onboarding_step3_title">منطقه زمانی و تأیید نهایی</string>
+    <string name="onboarding_step3_subtitle">منطقه زمانی مدرسه را بررسی کرده و اطلاعات را نهایی کنید.</string>
+
+    <string name="onboarding_label_display_name">نام و نام خانوادگی</string>
+    <string name="onboarding_placeholder_display_name">مثلاً: سارا محمدی</string>
+    <string name="onboarding_label_education_stage">مقطع تحصیلی</string>
+    <string name="onboarding_stage_lower">متوسطه اول</string>
+    <string name="onboarding_stage_upper">متوسطه دوم</string>
+    <string name="onboarding_label_grade_level">پایه تحصیلی</string>
+    <string name="onboarding_label_study_field">رشته تحصیلی</string>
+    <string name="onboarding_study_field_not_required">در مقطع متوسطه اول انتخاب رشته الزامی نیست و به‌صورت خودکار «عمومی» ثبت می‌شود.</string>
+    <string name="onboarding_label_school_name">نام مدرسه (اختیاری)</string>
+    <string name="onboarding_placeholder_school_name">مثلاً: دبیرستان علامه حلی</string>
+
+    <string name="onboarding_label_academic_year">سال تحصیلی شمسی</string>
+    <string name="onboarding_academic_year_hint">بر اساس تقویم شمسی و ساعت مدرسه پیشنهاد شده است.</string>
+    <string name="onboarding_academic_year_decrease_cd">کاهش سال تحصیلی</string>
+    <string name="onboarding_academic_year_increase_cd">افزایش سال تحصیلی</string>
+    <string name="onboarding_label_daily_target">هدف مطالعه روزانه</string>
+    <string name="onboarding_unit_minutes">دقیقه</string>
+    <string name="onboarding_unit_hours">ساعت</string>
+    <string name="onboarding_daily_target_hint">بازه مجاز: ۱۵ دقیقه تا ۱۶ ساعت (۹۶۰ دقیقه) در روز</string>
+    <string name="onboarding_label_study_window">بازه زمانی ترجیحی مطالعه</string>
+    <string name="onboarding_label_study_start">ساعت شروع مطالعه</string>
+    <string name="onboarding_label_study_end">ساعت پایان مطالعه</string>
+    <string name="onboarding_time_decrease_cd">کاهش ۳۰ دقیقه</string>
+    <string name="onboarding_time_increase_cd">افزایش ۳۰ دقیقه</string>
+
+    <string name="onboarding_label_timezone">منطقه زمانی مدرسه (IANA)</string>
+    <string name="onboarding_timezone_hint">پیش‌فرض Asia/Tehran است. می‌توانید یکی از گزینه‌ها را انتخاب یا شناسه معتبر وارد کنید.</string>
+    <string name="onboarding_review_title">مرور نهایی اطلاعات</string>
+    <string name="onboarding_review_name">نام دانش‌آموز</string>
+    <string name="onboarding_review_stage_grade">مقطع و پایه</string>
+    <string name="onboarding_review_field">رشته تحصیلی</string>
+    <string name="onboarding_review_school">نام مدرسه</string>
+    <string name="onboarding_review_school_unset">ثبت نشده (اختیاری)</string>
+    <string name="onboarding_review_year">سال تحصیلی</string>
+    <string name="onboarding_review_target">هدف روزانه</string>
+    <string name="onboarding_review_window">بازه ترجیحی مطالعه</string>
+    <string name="onboarding_review_timezone">منطقه زمانی</string>
+    <string name="onboarding_privacy_note">تمام اطلاعات شما فقط روی همین دستگاه ذخیره می‌شود و هیچ داده‌ای به اینترنت ارسال نمی‌شود.</string>
+
+    <string name="onboarding_btn_back">مرحله قبل</string>
+    <string name="onboarding_btn_next">مرحله بعد</string>
+    <string name="onboarding_btn_submit">تکمیل و ورود به هدفمند</string>
+    <string name="onboarding_btn_saving">در حال ذخیره‌سازی…</string>
+    <string name="onboarding_btn_dismiss_error">بستن خطا</string>
 </resources>

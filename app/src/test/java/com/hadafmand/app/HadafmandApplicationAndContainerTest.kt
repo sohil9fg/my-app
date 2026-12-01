@@ -54,8 +54,20 @@ class HadafmandApplicationAndContainerTest {
         val activity = composeTestRule.activity
         assertNotNull(activity)
         assertTrue(activity.application is HadafmandApplication)
-        assertNotNull((activity.application as HadafmandApplication).container.themePreferencesRepository)
-        composeTestRule.onNodeWithTag("screen_home").assertIsDisplayed()
+        val container = (activity.application as HadafmandApplication).container
+        assertNotNull(container.themePreferencesRepository)
+        assertNotNull(container.studyPreferencesRepository)
+        assertNotNull(container.completeOnboardingUseCase)
+
+        // Phase 3 Sub-phase B: On fresh launch with no persisted student profile,
+        // MainActivity must gate directly into Onboarding (never flashing Home).
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeTestRule.onNodeWithTag("screen_onboarding").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        composeTestRule.onNodeWithTag("screen_onboarding").assertIsDisplayed()
     }
 
     @Test

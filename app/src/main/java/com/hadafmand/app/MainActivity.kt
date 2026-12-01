@@ -6,10 +6,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hadafmand.app.core.preferences.AppThemeMode
-import com.hadafmand.app.ui.navigation.HadafmandAppShell
+import com.hadafmand.app.ui.navigation.HadafmandRoot
+import com.hadafmand.app.ui.onboarding.OnboardingCallbacks
+import com.hadafmand.app.ui.onboarding.OnboardingViewModel
 import com.hadafmand.app.ui.theme.HadafmandTheme
 import kotlinx.coroutines.launch
 
@@ -17,15 +21,40 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val themeRepository = (application as HadafmandApplication)
-            .container
-            .themePreferencesRepository
+        val container = (application as HadafmandApplication).container
+        val themeRepository = container.themePreferencesRepository
+        val onboardingViewModel = ViewModelProvider(
+            this,
+            OnboardingViewModel.Factory(container.completeOnboardingUseCase)
+        )[OnboardingViewModel::class.java]
 
         setContent {
             val themeMode by themeRepository.themeModeFlow.collectAsStateWithLifecycle(
                 initialValue = AppThemeMode.SYSTEM
             )
+            val onboardingUiState by onboardingViewModel.uiState.collectAsStateWithLifecycle()
             val coroutineScope = rememberCoroutineScope()
+
+            val onboardingCallbacks = remember(onboardingViewModel) {
+                OnboardingCallbacks(
+                    onDisplayNameChanged = onboardingViewModel::onDisplayNameChanged,
+                    onEducationStageSelected = onboardingViewModel::onEducationStageSelected,
+                    onGradeLevelSelected = onboardingViewModel::onGradeLevelSelected,
+                    onStudyFieldChanged = onboardingViewModel::onStudyFieldChanged,
+                    onSchoolNameChanged = onboardingViewModel::onSchoolNameChanged,
+                    onAcademicYearChanged = onboardingViewModel::onAcademicYearChanged,
+                    onDailyTargetTextChanged = onboardingViewModel::onDailyTargetTextChanged,
+                    onDailyTargetUnitChanged = onboardingViewModel::onDailyTargetUnitChanged,
+                    onDailyTargetPresetSelected = onboardingViewModel::onDailyTargetPresetSelected,
+                    onPreferredStudyStartChanged = onboardingViewModel::onPreferredStudyStartChanged,
+                    onPreferredStudyEndChanged = onboardingViewModel::onPreferredStudyEndChanged,
+                    onSchoolTimeZoneChanged = onboardingViewModel::onSchoolTimeZoneChanged,
+                    onNextStep = onboardingViewModel::onNextStep,
+                    onPreviousStep = onboardingViewModel::onPreviousStep,
+                    onSubmit = onboardingViewModel::onSubmitOnboarding,
+                    onDismissError = onboardingViewModel::onDismissError
+                )
+            }
 
             val useDarkTheme = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -34,7 +63,9 @@ class MainActivity : ComponentActivity() {
             }
 
             HadafmandTheme(darkTheme = useDarkTheme, forceRtl = true) {
-                HadafmandAppShell(
+                HadafmandRoot(
+                    onboardingUiState = onboardingUiState,
+                    onboardingCallbacks = onboardingCallbacks,
                     themeMode = themeMode,
                     onThemeModeChange = { newMode ->
                         coroutineScope.launch {
