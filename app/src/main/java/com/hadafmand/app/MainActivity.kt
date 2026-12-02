@@ -14,6 +14,8 @@ import com.hadafmand.app.core.preferences.AppThemeMode
 import com.hadafmand.app.ui.navigation.HadafmandRoot
 import com.hadafmand.app.ui.onboarding.OnboardingCallbacks
 import com.hadafmand.app.ui.onboarding.OnboardingViewModel
+import com.hadafmand.app.ui.profile.ProfileViewModel
+import com.hadafmand.app.ui.screens.ProfileCallbacks
 import com.hadafmand.app.ui.theme.HadafmandTheme
 import kotlinx.coroutines.launch
 
@@ -27,12 +29,17 @@ class MainActivity : ComponentActivity() {
             this,
             OnboardingViewModel.Factory(container.completeOnboardingUseCase)
         )[OnboardingViewModel::class.java]
+        val profileViewModel = ViewModelProvider(
+            this,
+            ProfileViewModel.Factory(container.updateStudentProfileUseCase)
+        )[ProfileViewModel::class.java]
 
         setContent {
             val themeMode by themeRepository.themeModeFlow.collectAsStateWithLifecycle(
                 initialValue = AppThemeMode.SYSTEM
             )
             val onboardingUiState by onboardingViewModel.uiState.collectAsStateWithLifecycle()
+            val profileUiState by profileViewModel.uiState.collectAsStateWithLifecycle()
             val coroutineScope = rememberCoroutineScope()
 
             val onboardingCallbacks = remember(onboardingViewModel) {
@@ -56,6 +63,28 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            val profileCallbacks = remember(profileViewModel) {
+                ProfileCallbacks(
+                    onStartEditing = profileViewModel::onStartEditing,
+                    onCancelEditing = profileViewModel::onCancelEditing,
+                    onDisplayNameChanged = profileViewModel::onDisplayNameChanged,
+                    onEducationStageSelected = profileViewModel::onEducationStageSelected,
+                    onGradeLevelSelected = profileViewModel::onGradeLevelSelected,
+                    onStudyFieldChanged = profileViewModel::onStudyFieldChanged,
+                    onSchoolNameChanged = profileViewModel::onSchoolNameChanged,
+                    onAcademicYearChanged = profileViewModel::onAcademicYearChanged,
+                    onDailyTargetTextChanged = profileViewModel::onDailyTargetTextChanged,
+                    onDailyTargetUnitChanged = profileViewModel::onDailyTargetUnitChanged,
+                    onDailyTargetPresetSelected = profileViewModel::onDailyTargetPresetSelected,
+                    onPreferredStudyStartChanged = profileViewModel::onPreferredStudyStartChanged,
+                    onPreferredStudyEndChanged = profileViewModel::onPreferredStudyEndChanged,
+                    onSchoolTimeZoneChanged = profileViewModel::onSchoolTimeZoneChanged,
+                    onSaveChanges = profileViewModel::onSaveChanges,
+                    onDismissFeedback = profileViewModel::onDismissFeedback,
+                    onRetryRecovery = profileViewModel::onRetryRecovery
+                )
+            }
+
             val useDarkTheme = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
                 AppThemeMode.LIGHT -> false
@@ -71,7 +100,9 @@ class MainActivity : ComponentActivity() {
                         coroutineScope.launch {
                             themeRepository.setThemeMode(newMode)
                         }
-                    }
+                    },
+                    profileUiState = profileUiState,
+                    profileCallbacks = profileCallbacks
                 )
             }
         }

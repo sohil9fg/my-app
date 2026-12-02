@@ -140,7 +140,8 @@ class OnboardingValidationException(
 object OnboardingValidation {
 
     const val MIN_DISPLAY_NAME_LENGTH: Int = 2
-    const val MAX_DISPLAY_NAME_LENGTH: Int = 80
+    const val MAX_DISPLAY_NAME_LENGTH: Int = 60
+    const val LEGACY_MAX_DISPLAY_NAME_LENGTH: Int = 80
     const val MAX_STUDY_FIELD_LENGTH: Int = 60
     const val MAX_ACADEMIC_YEAR_OFFSET: Int = 2
 

@@ -125,4 +125,29 @@
     <string name="onboarding_btn_submit">تکمیل و ورود به هدفمند</string>
     <string name="onboarding_btn_saving">در حال ذخیره‌سازی…</string>
     <string name="onboarding_btn_dismiss_error">بستن خطا</string>
+
+    <!-- Phase 3 Sub-phase C: Student Profile Viewing & Editing -->
+    <string name="profile_loading_message">در حال بارگذاری پروفایل دانش‌آموز…</string>
+    <string name="profile_missing_message">هنوز پروفایل دانش‌آموز ثبت نشده است.</string>
+    <string name="profile_section_personal">اطلاعات شخصی و تحصیلی</string>
+    <string name="profile_section_study">تنظیمات تحصیلی و مطالعه</string>
+    <string name="profile_edit_mode_badge">حالت ویرایش اطلاعات</string>
+    <string name="profile_edit_mode_subtitle">تغییرات خود را اعمال کنید و پس از بررسی ذخیره نمایید.</string>
+    <string name="profile_btn_edit">ویرایش اطلاعات</string>
+    <string name="profile_btn_save">ذخیره تغییرات</string>
+    <string name="profile_btn_saving">در حال ذخیره‌سازی…</string>
+    <string name="profile_btn_cancel">لغو تغییرات</string>
+    <string name="profile_btn_dismiss">بستن</string>
+    <string name="profile_btn_retry">تلاش مجدد</string>
+    <string name="profile_label_name">نام دانش‌آموز</string>
+    <string name="profile_label_stage">مقطع تحصیلی</string>
+    <string name="profile_label_grade">پایه تحصیلی</string>
+    <string name="profile_label_field">رشته تحصیلی</string>
+    <string name="profile_label_school">نام مدرسه</string>
+    <string name="profile_label_academic_year">سال تحصیلی شمسی</string>
+    <string name="profile_label_daily_target">هدف مطالعه روزانه</string>
+    <string name="profile_label_study_start">ساعت شروع مطالعه ترجیحی</string>
+    <string name="profile_label_study_end">ساعت پایان مطالعه ترجیحی</string>
+    <string name="profile_label_timezone">منطقه زمانی مدرسه</string>
+    <string name="profile_legacy_name_hint">نام فعلی شما بدون تغییر حفظ می‌شود؛ در صورت تغییر نام، حداکثر ۶۰ نویسه مجاز است.</string>
 </resources>

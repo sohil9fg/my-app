@@ -33,6 +33,15 @@ enum class TimeZoneUpdatePolicy {
 }
 
 /**
+ * Consistent point-in-time snapshot of Room's singleton `student_profile` and authoritative
+ * `system_metadata.schoolTimeZoneId`, read together inside a single SQLite transaction.
+ */
+data class RoomProfileStateSnapshot(
+    val profile: StudentProfileEntity?,
+    val authoritativeTimeZoneId: String?
+)
+
+/**
  * Repository managing singleton persistent [SystemMetadataEntity] (`id = 1`) and
  * [StudentProfileEntity] (`id = 1`).
  *
@@ -128,7 +137,11 @@ class MetadataRepository(
         return timeZoneMutex.withLock {
             val updatedMetadata = database.withTransaction {
                 val current = ensureMetadataInitialized()
-                val now = maxOf(schoolClock.currentEpochUtcMillis(), current.createdAtUtcMillis)
+                val now = maxOf(
+                    schoolClock.currentEpochUtcMillis(),
+                    current.createdAtUtcMillis,
+                    current.updatedAtUtcMillis + 1L
+                )
                 val updated = current.copy(
                     schoolTimeZoneId = validZoneId,
                     updatedAtUtcMillis = now
@@ -137,7 +150,11 @@ class MetadataRepository(
 
                 val existingProfile = studentProfileDao.getProfile()
                 if (existingProfile != null && existingProfile.schoolTimeZoneId != validZoneId) {
-                    val profileUpdatedAt = maxOf(now, existingProfile.createdAtUtcMillis)
+                    val profileUpdatedAt = maxOf(
+                        now,
+                        existingProfile.createdAtUtcMillis,
+                        existingProfile.updatedAtUtcMillis + 1L
+                    )
                     studentProfileDao.updateProfile(
                         existingProfile.copy(
                             schoolTimeZoneId = validZoneId,
@@ -202,6 +219,25 @@ class MetadataRepository(
     suspend fun getStudentProfile(): StudentProfileEntity? = studentProfileDao.getProfile()
 
     /**
+     * Reads both `student_profile` and authoritative `system_metadata.schoolTimeZoneId` inside a
+     * single Room transaction so journal fingerprinting never observes a split view across queries.
+     *
+     * Probes Room's connection manager first so an already-closed [HadafmandDatabase] fails fast
+     * instead of being silently re-opened by compatibility `withTransaction`.
+     */
+    suspend fun getRoomProfileStateSnapshot(): RoomProfileStateSnapshot {
+        studentProfileDao.getProfile()
+        return database.withTransaction {
+            val metadata = systemMetadataDao.getMetadata()
+            val profile = studentProfileDao.getProfile()
+            RoomProfileStateSnapshot(
+                profile = profile,
+                authoritativeTimeZoneId = metadata?.schoolTimeZoneId
+            )
+        }
+    }
+
+    /**
      * Inserts or updates the single-row student profile (`id = 1`) transactionally using
      * explicit `ABORT` insert or `@Update` (never `REPLACE`), enforcing timezone consistency with
      * `system_metadata` according to [timeZonePolicy].
@@ -256,7 +292,11 @@ class MetadataRepository(
                             systemMetadataDao.updateMetadata(
                                 currentMetadata.copy(
                                     schoolTimeZoneId = targetZone,
-                                    updatedAtUtcMillis = maxOf(now, currentMetadata.createdAtUtcMillis)
+                                    updatedAtUtcMillis = maxOf(
+                                        now,
+                                        currentMetadata.createdAtUtcMillis,
+                                        currentMetadata.updatedAtUtcMillis + 1L
+                                    )
                                 )
                             )
                         }
@@ -281,6 +321,11 @@ class MetadataRepository(
                     studentProfileDao.insertProfile(created)
                     created
                 } else {
+                    val monotonicUpdatedAt = maxOf(
+                        now,
+                        existing.createdAtUtcMillis,
+                        existing.updatedAtUtcMillis + 1L
+                    )
                     val updated = existing.copy(
                         displayName = displayName.trim(),
                         gradeLevel = gradeLevel,
@@ -289,7 +334,7 @@ class MetadataRepository(
                         academicYearJalali = academicYearJalali,
                         schoolTimeZoneId = effectiveZoneId,
                         dailyStudyTargetMinutes = dailyStudyTargetMinutes,
-                        updatedAtUtcMillis = maxOf(now, existing.createdAtUtcMillis)
+                        updatedAtUtcMillis = monotonicUpdatedAt
                     )
                     studentProfileDao.updateProfile(updated)
                     updated

@@ -18,5 +18,6 @@ class HadafmandApplication : Application() {
         container = AppContainer(applicationContext)
         container.initializeOfficialHolidayPackAsync()
         container.initializeSchoolTimeZoneAsync()
+        container.initializeProfileSyncRecoveryAsync()
     }
 }

@@ -50,9 +50,11 @@ import com.hadafmand.app.ui.onboarding.OnboardingGateStatus
 import com.hadafmand.app.ui.onboarding.OnboardingLoadingScreen
 import com.hadafmand.app.ui.onboarding.OnboardingScreen
 import com.hadafmand.app.ui.onboarding.OnboardingUiState
+import com.hadafmand.app.ui.profile.ProfileUiState
 import com.hadafmand.app.ui.screens.AssignmentsScreen
 import com.hadafmand.app.ui.screens.CalendarScreen
 import com.hadafmand.app.ui.screens.HomeScreen
+import com.hadafmand.app.ui.screens.ProfileCallbacks
 import com.hadafmand.app.ui.screens.ProfileScreen
 import com.hadafmand.app.ui.screens.SmartScreen
 
@@ -110,6 +112,8 @@ fun HadafmandRoot(
     onboardingCallbacks: OnboardingCallbacks,
     themeMode: AppThemeMode,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    profileUiState: ProfileUiState? = null,
+    profileCallbacks: ProfileCallbacks? = null,
     navController: NavHostController = rememberNavController()
 ) {
     when (onboardingUiState.status) {
@@ -131,6 +135,8 @@ fun HadafmandRoot(
             HadafmandAppShell(
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
+                profileUiState = profileUiState,
+                profileCallbacks = profileCallbacks,
                 navController = navController
             )
         }
@@ -141,6 +147,8 @@ fun HadafmandRoot(
 fun HadafmandAppShell(
     themeMode: AppThemeMode,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    profileUiState: ProfileUiState? = null,
+    profileCallbacks: ProfileCallbacks? = null,
     navController: NavHostController = rememberNavController()
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -197,6 +205,8 @@ fun HadafmandAppShell(
                         navController = navController,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        profileUiState = profileUiState,
+                        profileCallbacks = profileCallbacks,
                         onNavigateToTab = navigateToDestination,
                         modifier = Modifier.padding(innerPadding)
                     )
@@ -256,6 +266,8 @@ fun HadafmandAppShell(
                         navController = navController,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        profileUiState = profileUiState,
+                        profileCallbacks = profileCallbacks,
                         onNavigateToTab = navigateToDestination
                     )
                 }
@@ -269,6 +281,8 @@ private fun HadafmandNavHost(
     navController: NavHostController,
     themeMode: AppThemeMode,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    profileUiState: ProfileUiState?,
+    profileCallbacks: ProfileCallbacks?,
     onNavigateToTab: (HadafmandDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -292,7 +306,9 @@ private fun HadafmandNavHost(
         composable(HadafmandDestination.PROFILE.route) {
             ProfileScreen(
                 themeMode = themeMode,
-                onThemeModeChange = onThemeModeChange
+                onThemeModeChange = onThemeModeChange,
+                profileUiState = profileUiState,
+                profileCallbacks = profileCallbacks
             )
         }
     }

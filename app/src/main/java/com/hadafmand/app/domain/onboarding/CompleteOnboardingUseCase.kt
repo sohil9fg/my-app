@@ -1,18 +1,29 @@
 package com.hadafmand.app.domain.onboarding
 
 import com.hadafmand.app.core.calendar.SchoolClock
+import com.hadafmand.app.core.preferences.PendingProfileMutationKind
+import com.hadafmand.app.core.preferences.PendingStudyPreferencesJournal
 import com.hadafmand.app.core.preferences.StudyPreferences
 import com.hadafmand.app.core.preferences.StudyPreferencesRepository
 import com.hadafmand.app.data.repository.MetadataRepository
 import com.hadafmand.app.data.repository.TimeZoneUpdatePolicy
+import com.hadafmand.app.domain.profile.ProfileSyncRecoveryConflictException
+import com.hadafmand.app.domain.profile.ProfileSyncRecoveryResult
+import com.hadafmand.app.domain.profile.UpdateStudentProfileUseCase
 import com.hadafmand.app.ui.onboarding.OnboardingFormInput
 import com.hadafmand.app.ui.onboarding.OnboardingValidation
 import com.hadafmand.app.ui.onboarding.OnboardingValidationException
 import com.hadafmand.app.ui.onboarding.OnboardingValidationResult
 import com.hadafmand.app.ui.onboarding.ValidatedOnboardingData
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 /**
  * Dynamic defaults computed from live [SchoolClock], `system_metadata`, and [StudyPreferences].
@@ -30,21 +41,21 @@ data class OnboardingInitialDefaults(
  * 3. [StudyPreferencesRepository] (lightweight DataStore preferences for optional `schoolName`
  *    and preferred study window).
  *
- * Crash & Rollback Safety Guarantees:
- * - Onboarding completion is strictly defined by the presence of a valid [StudentProfileEntity]
- *   in Room (`student_profile` row `id = 1`).
- * - Before mutating DataStore, the previous [StudyPreferences] snapshot is captured.
- * - DataStore preferences are saved BEFORE the Room transaction commits:
- *     - If process crashes mid-way before Room commits, Room still has no profile row so
- *       Onboarding is NOT falsely marked completed on restart.
- *     - If the Room transaction fails for any reason, Room rolls back atomically, [SchoolClock]
- *       is never mutated, and DataStore is restored to the previous snapshot before rethrowing.
- * - Existing valid student profiles are never silently overwritten by Onboarding.
+ * Concurrency & Crash-Recovery Guarantees:
+ * - Serializes the entire [execute] flow under a dedicated [onboardingMutex] (distinct from
+ *   [MetadataRepository]'s internal `timeZoneMutex`, preserving strict lock hierarchy:
+ *   `onboardingMutex` -> `timeZoneMutex`).
+ * - Shares [UpdateStudentProfileUseCase.reconcilePendingJournal] with authoritative
+ *   `student_profile` + `system_metadata.schoolTimeZoneId` transactional fingerprinting,
+ *   never converting journal read [java.io.IOException] into `NoPendingTransaction`, never
+ *   swallowing [CancellationException], and halting with [ProfileSyncRecoveryConflictException]
+ *   on any unresolved conflict.
  */
 class CompleteOnboardingUseCase(
     private val metadataRepository: MetadataRepository,
     private val studyPreferencesRepository: StudyPreferencesRepository,
-    private val schoolClock: SchoolClock
+    private val schoolClock: SchoolClock,
+    private val onboardingMutex: Mutex = Mutex()
 ) {
 
     /**
@@ -66,9 +77,14 @@ class CompleteOnboardingUseCase(
      * Loads dynamic, non-hardcoded defaults from [SchoolClock], `system_metadata`, and DataStore.
      */
     suspend fun loadInitialDefaults(): OnboardingInitialDefaults {
-        val persistedZone = runCatching {
+        val persistedZone = try {
             metadataRepository.getMetadata()?.schoolTimeZoneId
-        }.getOrNull()
+        } catch (t: Throwable) {
+            if (t is CancellationException) {
+                currentCoroutineContext().ensureActive()
+            }
+            null
+        }
         val effectiveZone = if (persistedZone != null && SchoolClock.isValidTimeZoneId(persistedZone)) {
             persistedZone
         } else {
@@ -77,9 +93,14 @@ class CompleteOnboardingUseCase(
 
         val todayJalali = schoolClock.todayJalaliDate(effectiveZone)
         val suggestedAcademicYear = schoolClock.resolveAcademicYearStart(todayJalali)
-        val preferences = runCatching {
+        val preferences = try {
             studyPreferencesRepository.getStudyPreferences()
-        }.getOrDefault(StudyPreferences())
+        } catch (t: Throwable) {
+            if (t is CancellationException) {
+                currentCoroutineContext().ensureActive()
+            }
+            StudyPreferences()
+        }
 
         return OnboardingInitialDefaults(
             suggestedAcademicYearJalali = suggestedAcademicYear,
@@ -89,54 +110,126 @@ class CompleteOnboardingUseCase(
     }
 
     /**
-     * Validates all Onboarding fields and persists them with full rollback safety.
+     * Validates all Onboarding fields and persists them with strict concurrency serialization
+     * ([onboardingMutex]) and crash-recoverable two-store coordination.
      *
      * @throws OnboardingValidationException if any field fails validation (zero writes performed).
+     * @throws ProfileSyncRecoveryConflictException if an unresolved recovery conflict blocks writes.
      * @throws IllegalStateException if a valid completed student profile already exists.
      */
-    suspend fun execute(input: OnboardingFormInput): ValidatedOnboardingData {
-        val todayJalali = schoolClock.todayJalaliDate()
-        val referenceAcademicYear = schoolClock.resolveAcademicYearStart(todayJalali)
+    suspend fun execute(input: OnboardingFormInput): ValidatedOnboardingData =
+        onboardingMutex.withLock {
+            // Step 0: Reconcile any leftover crash journal before evaluating completion state.
+            val recovery = UpdateStudentProfileUseCase.reconcilePendingJournal(
+                metadataRepository = metadataRepository,
+                studyPreferencesRepository = studyPreferencesRepository
+            )
+            if (recovery is ProfileSyncRecoveryResult.RecoveryConflict) {
+                throw ProfileSyncRecoveryConflictException(recovery)
+            }
 
-        val validated = when (val result = OnboardingValidation.validateAll(input, referenceAcademicYear)) {
-            is OnboardingValidationResult.Valid -> result.data
-            is OnboardingValidationResult.Invalid -> throw OnboardingValidationException(result.errors)
-        }
+            val persistedZone = try {
+                metadataRepository.getMetadata()?.schoolTimeZoneId
+            } catch (t: Throwable) {
+                if (t is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+                null
+            }
+            val effectiveZone = if (persistedZone != null && SchoolClock.isValidTimeZoneId(persistedZone)) {
+                persistedZone
+            } else {
+                schoolClock.currentTimeZoneId()
+            }
+            val todayJalali = schoolClock.todayJalaliDate(effectiveZone)
+            val referenceAcademicYear = schoolClock.resolveAcademicYearStart(todayJalali)
 
-        // Guard: never overwrite an already completed valid student profile via Onboarding.
-        val existingProfile = metadataRepository.getStudentProfile()
-        if (OnboardingValidation.isCompletedProfile(existingProfile)) {
-            throw IllegalStateException("پروفایل دانش‌آموز قبلاً ثبت و تکمیل شده است.")
-        }
+            val validated = when (val result = OnboardingValidation.validateAll(input, referenceAcademicYear)) {
+                is OnboardingValidationResult.Valid -> result.data
+                is OnboardingValidationResult.Invalid -> throw OnboardingValidationException(result.errors)
+            }
 
-        val previousPreferences = studyPreferencesRepository.getStudyPreferences()
-        val targetPreferences = StudyPreferences(
-            schoolName = validated.schoolName,
-            preferredStudyStartMinuteOfDay = validated.preferredStudyStartMinuteOfDay,
-            preferredStudyEndMinuteOfDay = validated.preferredStudyEndMinuteOfDay
-        )
+            // Atomic guard under onboardingMutex: never overwrite an already completed valid profile.
+            val existingProfile = metadataRepository.getStudentProfile()
+            if (OnboardingValidation.isCompletedProfile(existingProfile)) {
+                throw IllegalStateException("پروفایل دانش‌آموز قبلاً ثبت و تکمیل شده است.")
+            }
 
-        studyPreferencesRepository.saveStudyPreferences(targetPreferences)
+            // Ensure singleton system_metadata exists before recording pre-commit snapshot so
+            // pre-commit authoritative metadata timezone is deterministic across restarts.
+            metadataRepository.ensureMetadataInitialized()
+            val previousSnapshot = metadataRepository.getRoomProfileStateSnapshot()
 
-        try {
-            metadataRepository.saveStudentProfile(
+            val targetPreferences = StudyPreferences(
+                schoolName = validated.schoolName,
+                preferredStudyStartMinuteOfDay = validated.preferredStudyStartMinuteOfDay,
+                preferredStudyEndMinuteOfDay = validated.preferredStudyEndMinuteOfDay
+            )
+            val transactionId = UUID.randomUUID().toString()
+            val previousFingerprint = StudyPreferencesRepository.computeRoomProfileFingerprint(
+                entity = previousSnapshot.profile,
+                authoritativeMetadataTimeZoneId = previousSnapshot.authoritativeTimeZoneId
+            )
+            val expectedFingerprint = StudyPreferencesRepository.computeRoomProfileFingerprint(
                 displayName = validated.displayName,
-                gradeLevel = validated.gradeLevel,
                 educationStage = validated.educationStage.persistedValue,
+                gradeLevel = validated.gradeLevel,
                 studyField = validated.studyField,
                 academicYearJalali = validated.academicYearJalali,
-                schoolTimeZoneId = validated.schoolTimeZoneId,
                 dailyStudyTargetMinutes = validated.dailyStudyTargetMinutes,
-                timeZonePolicy = TimeZoneUpdatePolicy.UPDATE_SYSTEM_AUTHORITATIVE
+                schoolTimeZoneId = validated.schoolTimeZoneId,
+                authoritativeMetadataTimeZoneId = validated.schoolTimeZoneId
             )
-        } catch (t: Throwable) {
-            // Rollback supplementary DataStore preferences so previous state remains intact.
-            runCatching {
-                studyPreferencesRepository.saveStudyPreferences(previousPreferences)
+            check(expectedFingerprint != previousFingerprint) {
+                "Expected and previous Room fingerprints must be strictly distinct for Onboarding write"
             }
-            throw t
-        }
 
-        return validated
-    }
+            // Phase 1 (PREPARE): Stage target preferences in pending journal without mutating committed keys.
+            studyPreferencesRepository.stagePendingMutation(
+                PendingStudyPreferencesJournal(
+                    transactionId = transactionId,
+                    kind = PendingProfileMutationKind.ONBOARDING,
+                    targetPreferences = targetPreferences,
+                    expectedRoomFingerprint = expectedFingerprint,
+                    previousRoomFingerprint = previousFingerprint,
+                    previousProfileUpdatedAtUtcMillis = previousSnapshot.profile?.updatedAtUtcMillis
+                        ?: PendingStudyPreferencesJournal.NO_PREVIOUS_PROFILE_TIMESTAMP,
+                    createdAtUtcMillis = schoolClock.currentEpochUtcMillis()
+                )
+            )
+
+            // Phase 2 (COMMIT ROOM): Persist authoritative profile + metadata + SchoolClock atomically.
+            try {
+                metadataRepository.saveStudentProfile(
+                    displayName = validated.displayName,
+                    gradeLevel = validated.gradeLevel,
+                    educationStage = validated.educationStage.persistedValue,
+                    studyField = validated.studyField,
+                    academicYearJalali = validated.academicYearJalali,
+                    schoolTimeZoneId = validated.schoolTimeZoneId,
+                    dailyStudyTargetMinutes = validated.dailyStudyTargetMinutes,
+                    timeZonePolicy = TimeZoneUpdatePolicy.UPDATE_SYSTEM_AUTHORITATIVE
+                )
+            } catch (t: Throwable) {
+                if (t is CancellationException) {
+                    // Do NOT speculatively clear pending journal when THIS coroutine was cancelled.
+                    currentCoroutineContext().ensureActive()
+                }
+                // Committed DataStore keys were never touched; clear staged journal safely.
+                try {
+                    studyPreferencesRepository.clearPendingMutation(transactionId)
+                } catch (cleanupError: Throwable) {
+                    if (cleanupError is CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                    }
+                    // Even if clearing fails, startup reconciliation discards it cleanly.
+                }
+                throw t
+            }
+
+            // Phase 3 (FINALIZE DATASTORE): Promote staged preferences to committed keys & clear journal.
+            studyPreferencesRepository.commitPendingMutation(transactionId)
+
+            validated
+        }
 }

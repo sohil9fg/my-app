@@ -14,12 +14,15 @@ import com.hadafmand.app.data.repository.MetadataRepository
 import com.hadafmand.app.data.repository.ReminderRepository
 import com.hadafmand.app.data.repository.StudyPlanRepository
 import com.hadafmand.app.domain.onboarding.CompleteOnboardingUseCase
+import com.hadafmand.app.domain.profile.UpdateStudentProfileUseCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * Lightweight, offline-only application dependency container using constructor injection.
@@ -122,11 +125,23 @@ class AppContainer(
         )
     }
 
+    private val profilePersistenceMutex = Mutex()
+
     val completeOnboardingUseCase: CompleteOnboardingUseCase by lazy {
         CompleteOnboardingUseCase(
             metadataRepository = metadataRepository,
             studyPreferencesRepository = studyPreferencesRepository,
-            schoolClock = schoolClock
+            schoolClock = schoolClock,
+            onboardingMutex = profilePersistenceMutex
+        )
+    }
+
+    val updateStudentProfileUseCase: UpdateStudentProfileUseCase by lazy {
+        UpdateStudentProfileUseCase(
+            metadataRepository = metadataRepository,
+            studyPreferencesRepository = studyPreferencesRepository,
+            schoolClock = schoolClock,
+            profileSyncMutex = profilePersistenceMutex
         )
     }
 
@@ -194,6 +209,37 @@ class AppContainer(
                 }
             }.also { created ->
                 schoolTimeZoneInitJob = created
+            }
+        }
+    }
+
+    private val profileSyncRecoveryLock = Any()
+
+    @Volatile
+    var profileSyncRecoveryJob: Job? = null
+        private set
+
+    /**
+     * Triggers controlled, non-blocking startup reconciliation of any unfinished Room+DataStore
+     * pending profile mutation journal on [applicationScope] (IO) without blocking Cold Start.
+     */
+    fun initializeProfileSyncRecoveryAsync(): Job {
+        return synchronized(profileSyncRecoveryLock) {
+            val currentJob = profileSyncRecoveryJob
+            if (currentJob != null && currentJob.isActive) {
+                return@synchronized currentJob
+            }
+            applicationScope.launch {
+                try {
+                    updateStudentProfileUseCase.reconcilePendingMutation()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Non-fatal in Application.onCreate; ProfileViewModel explicitly surfaces
+                    // startup reconciliation errors and provides a Retry action (P3C-LOW-02).
+                }
+            }.also { created ->
+                profileSyncRecoveryJob = created
             }
         }
     }
