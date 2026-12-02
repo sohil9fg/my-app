@@ -150,4 +150,68 @@
     <string name="profile_label_study_end">ساعت پایان مطالعه ترجیحی</string>
     <string name="profile_label_timezone">منطقه زمانی مدرسه</string>
     <string name="profile_legacy_name_hint">نام فعلی شما بدون تغییر حفظ می‌شود؛ در صورت تغییر نام، حداکثر ۶۰ نویسه مجاز است.</string>
+
+    <!-- Phase 3 Sub-phase D: Student Subject Management -->
+    <string name="profile_subjects_card_title">مدیریت دروس</string>
+    <string name="profile_subjects_card_subtitle">افزودن، ویرایش، رنگ، دبیر، ضریب، دشواری و بایگانی دروس</string>
+    <string name="profile_subjects_active_badge">%1$d درس فعال</string>
+    <string name="profile_subjects_open_cd">ورود به مدیریت دروس</string>
+
+    <string name="subjects_title">مدیریت دروس</string>
+    <string name="subjects_subtitle_counts">%1$d فعال • %2$d بایگانی‌شده</string>
+    <string name="subjects_back_cd">بازگشت به پروفایل</string>
+    <string name="subjects_fab_add">درس جدید</string>
+    <string name="subjects_tab_active">دروس فعال (%1$d)</string>
+    <string name="subjects_tab_archived">بایگانی‌شده (%1$d)</string>
+    <string name="subjects_search_placeholder">جست‌وجو بر اساس نام درس یا دبیر…</string>
+    <string name="subjects_search_clear_cd">پاک کردن جست‌وجو</string>
+    <string name="subjects_sort_label">مرتب‌سازی:</string>
+    <string name="subjects_sort_alphabetical">الفبایی</string>
+    <string name="subjects_sort_importance">ضریب</string>
+    <string name="subjects_sort_difficulty">دشواری</string>
+
+    <string name="subjects_status_active">فعال</string>
+    <string name="subjects_status_archived">بایگانی‌شده</string>
+    <string name="subjects_teacher_prefix">دبیر: %1$s</string>
+    <string name="subjects_teacher_unset">ثبت نشده</string>
+    <string name="subjects_weight_badge">ضریب %1$d</string>
+    <string name="subjects_difficulty_badge">دشواری: %1$s</string>
+    <string name="subjects_btn_edit">ویرایش</string>
+    <string name="subjects_btn_archive">بایگانی</string>
+    <string name="subjects_btn_unarchive">بازگرداندن</string>
+    <string name="subjects_btn_close">بستن</string>
+    <string name="subjects_btn_retry">تلاش مجدد</string>
+    <string name="subjects_btn_clear_search">پاک کردن جست‌وجو</string>
+
+    <string name="subjects_loading_message">در حال بارگذاری فهرست دروس…</string>
+    <string name="subjects_empty_active_title">هنوز درس فعالی ثبت نکرده‌اید</string>
+    <string name="subjects_empty_active_body">با افزودن دروس خود و تعیین رنگ، ضریب و سطح دشواری، پایه برنامه‌ریزی تحصیلی هدفمند را بسازید.</string>
+    <string name="subjects_empty_archived_title">هیچ درس بایگانی‌شده‌ای وجود ندارد</string>
+    <string name="subjects_empty_archived_body">دروسی که بایگانی می‌کنید بدون حذف سوابق تحصیلی در این بخش نگهداری می‌شوند.</string>
+    <string name="subjects_empty_search_title">درسی با این عنوان پیدا نشد</string>
+    <string name="subjects_empty_search_body">عبارت جست‌وجو را تغییر دهید یا پاک کنید تا همه دروس این بخش نمایش داده شوند.</string>
+
+    <string name="subjects_editor_create_title">افزودن درس جدید</string>
+    <string name="subjects_editor_edit_title">ویرایش مشخصات درس</string>
+    <string name="subjects_editor_subtitle">اطلاعات درس به‌صورت ۱۰۰٪ آفلاین روی دستگاه شما ذخیره می‌شود.</string>
+    <string name="subjects_label_title">عنوان درس</string>
+    <string name="subjects_placeholder_title">مثلاً: ریاضی گسسته یا فیزیک دوازدهم</string>
+    <string name="subjects_label_color">رنگ اختصاصی درس</string>
+    <string name="subjects_selected_color_format">رنگ انتخاب‌شده: %1$s</string>
+    <string name="subjects_label_teacher">نام دبیر (اختیاری)</string>
+    <string name="subjects_placeholder_teacher">مثلاً: استاد کریمی</string>
+    <string name="subjects_label_importance">ضریب و اهمیت درس (۱ تا ۵)</string>
+    <string name="subjects_label_difficulty">سطح دشواری درس (۱ تا ۵)</string>
+    <string name="subjects_btn_save">ذخیره درس</string>
+    <string name="subjects_btn_saving">در حال ذخیره‌سازی…</string>
+    <string name="subjects_btn_cancel">لغو</string>
+
+    <string name="subjects_detail_title">جزئیات درس</string>
+    <string name="subjects_detail_label_title">نام درس</string>
+    <string name="subjects_detail_label_color">رنگ اختصاصی</string>
+    <string name="subjects_detail_label_teacher">نام دبیر</string>
+    <string name="subjects_detail_label_importance">ضریب درس</string>
+    <string name="subjects_detail_label_difficulty">سطح دشواری</string>
+    <string name="subjects_detail_label_status">وضعیت درس</string>
+    <string name="subjects_archive_preserve_note">بایگانی درس هیچ‌یک از تکالیف، امتحانات و سوابق مطالعه قبلی را حذف نمی‌کند.</string>
 </resources>

@@ -22,6 +22,13 @@ import kotlinx.coroutines.flow.Flow
 import java.util.Locale
 
 /**
+ * Thrown when attempting to create, rename, or unarchive an active subject whose normalized title
+ * collides with another active subject. Extends [IllegalArgumentException] for full backward
+ * compatibility with existing repository contracts and tests.
+ */
+class DuplicateActiveSubjectException(message: String) : IllegalArgumentException(message)
+
+/**
  * Repository managing core academic entities: Subjects, ClassSessions, Assignments, Exams,
  * and actual StudySessions.
  *
@@ -64,6 +71,8 @@ class AcademicRepository(
         require(cleanedTitle.length <= SubjectEntity.MAX_TITLE_LENGTH) {
             "Subject title length ${cleanedTitle.length} exceeds maximum allowed ${SubjectEntity.MAX_TITLE_LENGTH} characters"
         }
+        // Fail fast if Room database is closed before entering Room's TransactionExecutor
+        subjectDao.getActiveSubjects()
         return database.withTransaction {
             ensureUniqueActiveSubjectTitle(candidateTitle = cleanedTitle, excludingSubjectId = null)
             val now = schoolClock.currentEpochUtcMillis()
@@ -89,6 +98,8 @@ class AcademicRepository(
         require(cleanedTitle.length <= SubjectEntity.MAX_TITLE_LENGTH) {
             "Subject title length ${cleanedTitle.length} exceeds maximum allowed ${SubjectEntity.MAX_TITLE_LENGTH} characters"
         }
+        // Fail fast if Room database is closed before entering Room's TransactionExecutor
+        subjectDao.getSubjectById(subject.id)
         return database.withTransaction {
             val existing = subjectDao.getSubjectById(subject.id)
                 ?: throw IllegalArgumentException("Subject with id=${subject.id} does not exist")
@@ -111,17 +122,29 @@ class AcademicRepository(
         }
     }
 
-    suspend fun archiveSubject(id: Long): Boolean = database.withTransaction {
-        val existing = subjectDao.getSubjectById(id) ?: return@withTransaction false
-        val now = maxOf(schoolClock.currentEpochUtcMillis(), existing.createdAtUtcMillis)
-        subjectDao.updateArchiveStatus(id = id, isArchived = true, updatedAtUtcMillis = now) > 0
+    suspend fun archiveSubject(id: Long): Boolean {
+        subjectDao.getSubjectById(id)
+        return database.withTransaction {
+            val existing = subjectDao.getSubjectById(id) ?: return@withTransaction false
+            if (existing.isArchived) {
+                return@withTransaction true
+            }
+            val now = maxOf(schoolClock.currentEpochUtcMillis(), existing.createdAtUtcMillis)
+            subjectDao.updateArchiveStatus(id = id, isArchived = true, updatedAtUtcMillis = now) > 0
+        }
     }
 
-    suspend fun unarchiveSubject(id: Long): Boolean = database.withTransaction {
-        val existing = subjectDao.getSubjectById(id) ?: return@withTransaction false
-        ensureUniqueActiveSubjectTitle(candidateTitle = existing.title, excludingSubjectId = existing.id)
-        val now = maxOf(schoolClock.currentEpochUtcMillis(), existing.createdAtUtcMillis)
-        subjectDao.updateArchiveStatus(id = id, isArchived = false, updatedAtUtcMillis = now) > 0
+    suspend fun unarchiveSubject(id: Long): Boolean {
+        subjectDao.getSubjectById(id)
+        return database.withTransaction {
+            val existing = subjectDao.getSubjectById(id) ?: return@withTransaction false
+            if (!existing.isArchived) {
+                return@withTransaction true
+            }
+            ensureUniqueActiveSubjectTitle(candidateTitle = existing.title, excludingSubjectId = existing.id)
+            val now = maxOf(schoolClock.currentEpochUtcMillis(), existing.createdAtUtcMillis)
+            subjectDao.updateArchiveStatus(id = id, isArchived = false, updatedAtUtcMillis = now) > 0
+        }
     }
 
     /**
@@ -142,8 +165,10 @@ class AcademicRepository(
             existing.id != excludingSubjectId &&
                 normalizeSubjectTitle(existing.title) == normalizedCandidate
         }
-        require(!conflict) {
-            "An active subject with title '$candidateTitle' already exists"
+        if (conflict) {
+            throw DuplicateActiveSubjectException(
+                "An active subject with title '$candidateTitle' already exists"
+            )
         }
     }
 

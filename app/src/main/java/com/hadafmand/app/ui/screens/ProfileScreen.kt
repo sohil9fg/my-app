@@ -19,10 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Check
@@ -110,6 +113,8 @@ fun ProfileScreen(
     onThemeModeChange: (AppThemeMode) -> Unit,
     profileUiState: ProfileUiState? = null,
     profileCallbacks: ProfileCallbacks? = null,
+    activeSubjectsCount: Int? = null,
+    onOpenSubjects: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     // Prevent accidental back navigation while saving; cancel edit mode cleanly when idle.
@@ -226,6 +231,15 @@ fun ProfileScreen(
                             ProfileStudySettingsCard(snapshot = profileUiState.persistedProfile)
                         }
                     }
+                }
+            }
+
+            if (onOpenSubjects != null && profileUiState?.isEditing != true) {
+                item(key = "profile_subjects_entry") {
+                    ProfileSubjectsNavigationCard(
+                        activeSubjectsCount = activeSubjectsCount,
+                        onOpenSubjects = onOpenSubjects
+                    )
                 }
             }
 
@@ -1307,5 +1321,95 @@ private fun ThemeOptionRow(
             selected = selected,
             onClick = null
         )
+    }
+}
+
+@Composable
+private fun ProfileSubjectsNavigationCard(
+    activeSubjectsCount: Int?,
+    onOpenSubjects: () -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("profile_subjects_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClick = onOpenSubjects
+                )
+                .padding(16.dp)
+                .testTag("profile_btn_manage_subjects"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.profile_subjects_card_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (activeSubjectsCount != null) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.profile_subjects_active_badge,
+                                    activeSubjectsCount
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .testTag("profile_subjects_count_badge")
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.profile_subjects_card_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = stringResource(R.string.profile_subjects_open_cd),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+        }
     }
 }

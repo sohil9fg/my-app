@@ -57,6 +57,11 @@ import com.hadafmand.app.ui.screens.HomeScreen
 import com.hadafmand.app.ui.screens.ProfileCallbacks
 import com.hadafmand.app.ui.screens.ProfileScreen
 import com.hadafmand.app.ui.screens.SmartScreen
+import com.hadafmand.app.ui.screens.SubjectsCallbacks
+import com.hadafmand.app.ui.screens.SubjectsScreen
+import com.hadafmand.app.ui.subjects.SubjectsUiState
+
+const val ROUTE_SUBJECTS: String = "subjects"
 
 enum class HadafmandDestination(
     val route: String,
@@ -114,6 +119,8 @@ fun HadafmandRoot(
     onThemeModeChange: (AppThemeMode) -> Unit,
     profileUiState: ProfileUiState? = null,
     profileCallbacks: ProfileCallbacks? = null,
+    subjectsUiState: SubjectsUiState? = null,
+    subjectsCallbacks: SubjectsCallbacks? = null,
     navController: NavHostController = rememberNavController()
 ) {
     when (onboardingUiState.status) {
@@ -137,6 +144,8 @@ fun HadafmandRoot(
                 onThemeModeChange = onThemeModeChange,
                 profileUiState = profileUiState,
                 profileCallbacks = profileCallbacks,
+                subjectsUiState = subjectsUiState,
+                subjectsCallbacks = subjectsCallbacks,
                 navController = navController
             )
         }
@@ -149,18 +158,24 @@ fun HadafmandAppShell(
     onThemeModeChange: (AppThemeMode) -> Unit,
     profileUiState: ProfileUiState? = null,
     profileCallbacks: ProfileCallbacks? = null,
+    subjectsUiState: SubjectsUiState? = null,
+    subjectsCallbacks: SubjectsCallbacks? = null,
     navController: NavHostController = rememberNavController()
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: HadafmandDestination.HOME.route
 
     val navigateToDestination: (HadafmandDestination) -> Unit = { destination ->
-        navController.navigate(destination.route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
+        if (destination == HadafmandDestination.PROFILE && currentRoute == ROUTE_SUBJECTS) {
+            navController.popBackStack(HadafmandDestination.PROFILE.route, inclusive = false)
+        } else {
+            navController.navigate(destination.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
             }
-            launchSingleTop = true
-            restoreState = true
         }
     }
 
@@ -174,7 +189,8 @@ fun HadafmandAppShell(
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     HadafmandDestination.entries.forEach { destination ->
-                        val selected = currentRoute == destination.route
+                        val selected = currentRoute == destination.route ||
+                            (destination == HadafmandDestination.PROFILE && currentRoute == ROUTE_SUBJECTS)
                         val label = stringResource(destination.labelResId)
                         NavigationRailItem(
                             selected = selected,
@@ -207,6 +223,8 @@ fun HadafmandAppShell(
                         onThemeModeChange = onThemeModeChange,
                         profileUiState = profileUiState,
                         profileCallbacks = profileCallbacks,
+                        subjectsUiState = subjectsUiState,
+                        subjectsCallbacks = subjectsCallbacks,
                         onNavigateToTab = navigateToDestination,
                         modifier = Modifier.padding(innerPadding)
                     )
@@ -225,7 +243,8 @@ fun HadafmandAppShell(
                         windowInsets = WindowInsets.navigationBars
                     ) {
                         HadafmandDestination.entries.forEach { destination ->
-                            val selected = currentRoute == destination.route
+                            val selected = currentRoute == destination.route ||
+                                (destination == HadafmandDestination.PROFILE && currentRoute == ROUTE_SUBJECTS)
                             val label = stringResource(destination.labelResId)
                             NavigationBarItem(
                                 selected = selected,
@@ -268,6 +287,8 @@ fun HadafmandAppShell(
                         onThemeModeChange = onThemeModeChange,
                         profileUiState = profileUiState,
                         profileCallbacks = profileCallbacks,
+                        subjectsUiState = subjectsUiState,
+                        subjectsCallbacks = subjectsCallbacks,
                         onNavigateToTab = navigateToDestination
                     )
                 }
@@ -283,6 +304,8 @@ private fun HadafmandNavHost(
     onThemeModeChange: (AppThemeMode) -> Unit,
     profileUiState: ProfileUiState?,
     profileCallbacks: ProfileCallbacks?,
+    subjectsUiState: SubjectsUiState?,
+    subjectsCallbacks: SubjectsCallbacks?,
     onNavigateToTab: (HadafmandDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -304,12 +327,32 @@ private fun HadafmandNavHost(
             SmartScreen()
         }
         composable(HadafmandDestination.PROFILE.route) {
+            val openSubjectsAction: (() -> Unit)? = if (subjectsUiState != null && subjectsCallbacks != null) {
+                {
+                    navController.navigate(ROUTE_SUBJECTS) {
+                        launchSingleTop = true
+                    }
+                }
+            } else {
+                null
+            }
             ProfileScreen(
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
                 profileUiState = profileUiState,
-                profileCallbacks = profileCallbacks
+                profileCallbacks = profileCallbacks,
+                activeSubjectsCount = subjectsUiState?.activeCount,
+                onOpenSubjects = openSubjectsAction
             )
+        }
+        composable(ROUTE_SUBJECTS) {
+            if (subjectsUiState != null && subjectsCallbacks != null) {
+                SubjectsScreen(
+                    uiState = subjectsUiState,
+                    callbacks = subjectsCallbacks,
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
         }
     }
 }

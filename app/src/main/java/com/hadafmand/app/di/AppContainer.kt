@@ -15,6 +15,7 @@ import com.hadafmand.app.data.repository.ReminderRepository
 import com.hadafmand.app.data.repository.StudyPlanRepository
 import com.hadafmand.app.domain.onboarding.CompleteOnboardingUseCase
 import com.hadafmand.app.domain.profile.UpdateStudentProfileUseCase
+import com.hadafmand.app.domain.subject.ManageSubjectsUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -142,6 +143,12 @@ class AppContainer(
             studyPreferencesRepository = studyPreferencesRepository,
             schoolClock = schoolClock,
             profileSyncMutex = profilePersistenceMutex
+        )
+    }
+
+    val manageSubjectsUseCase: ManageSubjectsUseCase by lazy {
+        ManageSubjectsUseCase(
+            academicRepository = academicRepository
         )
     }
 

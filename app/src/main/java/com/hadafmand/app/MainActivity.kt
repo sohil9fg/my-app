@@ -16,6 +16,8 @@ import com.hadafmand.app.ui.onboarding.OnboardingCallbacks
 import com.hadafmand.app.ui.onboarding.OnboardingViewModel
 import com.hadafmand.app.ui.profile.ProfileViewModel
 import com.hadafmand.app.ui.screens.ProfileCallbacks
+import com.hadafmand.app.ui.screens.SubjectsCallbacks
+import com.hadafmand.app.ui.subjects.SubjectViewModel
 import com.hadafmand.app.ui.theme.HadafmandTheme
 import kotlinx.coroutines.launch
 
@@ -33,6 +35,10 @@ class MainActivity : ComponentActivity() {
             this,
             ProfileViewModel.Factory(container.updateStudentProfileUseCase)
         )[ProfileViewModel::class.java]
+        val subjectViewModel = ViewModelProvider(
+            this,
+            SubjectViewModel.Factory(container.manageSubjectsUseCase)
+        )[SubjectViewModel::class.java]
 
         setContent {
             val themeMode by themeRepository.themeModeFlow.collectAsStateWithLifecycle(
@@ -40,6 +46,7 @@ class MainActivity : ComponentActivity() {
             )
             val onboardingUiState by onboardingViewModel.uiState.collectAsStateWithLifecycle()
             val profileUiState by profileViewModel.uiState.collectAsStateWithLifecycle()
+            val subjectsUiState by subjectViewModel.uiState.collectAsStateWithLifecycle()
             val coroutineScope = rememberCoroutineScope()
 
             val onboardingCallbacks = remember(onboardingViewModel) {
@@ -85,6 +92,30 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            val subjectsCallbacks = remember(subjectViewModel) {
+                SubjectsCallbacks(
+                    onFilterSelected = subjectViewModel::onFilterSelected,
+                    onSearchQueryChanged = subjectViewModel::onSearchQueryChanged,
+                    onClearSearch = subjectViewModel::onClearSearch,
+                    onSortOptionSelected = subjectViewModel::onSortOptionSelected,
+                    onOpenSubjectDetail = subjectViewModel::onOpenSubjectDetail,
+                    onCloseSubjectDetail = subjectViewModel::onCloseSubjectDetail,
+                    onStartCreateSubject = subjectViewModel::onStartCreateSubject,
+                    onStartEditSubject = subjectViewModel::onStartEditSubject,
+                    onCancelEditor = subjectViewModel::onCancelEditor,
+                    onTitleChanged = subjectViewModel::onTitleChanged,
+                    onColorSelected = subjectViewModel::onColorSelected,
+                    onTeacherNameChanged = subjectViewModel::onTeacherNameChanged,
+                    onImportanceWeightSelected = subjectViewModel::onImportanceWeightSelected,
+                    onDifficultyLevelSelected = subjectViewModel::onDifficultyLevelSelected,
+                    onSaveSubject = subjectViewModel::onSaveSubject,
+                    onArchiveSubject = subjectViewModel::onArchiveSubject,
+                    onUnarchiveSubject = subjectViewModel::onUnarchiveSubject,
+                    onDismissFeedback = subjectViewModel::onDismissFeedback,
+                    onRetryLoad = subjectViewModel::onRetryLoad
+                )
+            }
+
             val useDarkTheme = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
                 AppThemeMode.LIGHT -> false
@@ -102,7 +133,9 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     profileUiState = profileUiState,
-                    profileCallbacks = profileCallbacks
+                    profileCallbacks = profileCallbacks,
+                    subjectsUiState = subjectsUiState,
+                    subjectsCallbacks = subjectsCallbacks
                 )
             }
         }
