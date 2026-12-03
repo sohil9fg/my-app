@@ -11,12 +11,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hadafmand.app.core.preferences.AppThemeMode
+import com.hadafmand.app.ui.assignments.AssignmentsViewModel
+import com.hadafmand.app.ui.calendar.CalendarViewModel
+import com.hadafmand.app.ui.home.HomeDashboardViewModel
 import com.hadafmand.app.ui.navigation.HadafmandRoot
 import com.hadafmand.app.ui.onboarding.OnboardingCallbacks
 import com.hadafmand.app.ui.onboarding.OnboardingViewModel
+import com.hadafmand.app.ui.profile.BackupViewModel
 import com.hadafmand.app.ui.profile.ProfileViewModel
+import com.hadafmand.app.ui.schedule.WeeklyScheduleViewModel
 import com.hadafmand.app.ui.screens.ProfileCallbacks
 import com.hadafmand.app.ui.screens.SubjectsCallbacks
+import com.hadafmand.app.ui.smart.SmartHubViewModel
 import com.hadafmand.app.ui.subjects.SubjectViewModel
 import com.hadafmand.app.ui.theme.HadafmandTheme
 import kotlinx.coroutines.launch
@@ -39,6 +45,47 @@ class MainActivity : ComponentActivity() {
             this,
             SubjectViewModel.Factory(container.manageSubjectsUseCase)
         )[SubjectViewModel::class.java]
+        val weeklyScheduleViewModelFactory = WeeklyScheduleViewModel.Factory(
+            manageWeeklyScheduleUseCase = container.manageWeeklyScheduleUseCase,
+            manageTimetableImageUseCase = container.manageTimetableImageUseCase
+        )
+        val homeDashboardViewModelFactory = HomeDashboardViewModel.factory(
+            metadataRepository = container.metadataRepository,
+            manageCalendarUseCase = container.manageCalendarUseCase,
+            manageAssignmentsAndExamsUseCase = container.manageAssignmentsAndExamsUseCase,
+            studyAnalyticsEngine = container.studyAnalyticsEngine,
+            holidayPackManager = container.officialHolidayPackManager,
+            calendarEngine = container.jalaliCalendarEngine,
+            schoolClock = container.schoolClock
+        )
+        val calendarViewModelFactory = CalendarViewModel.factory(
+            manageCalendarUseCase = container.manageCalendarUseCase,
+            monthlyCalendarCheckManager = container.monthlyCalendarCheckManager,
+            calendarEngine = container.jalaliCalendarEngine,
+            schoolClock = container.schoolClock
+        )
+        val assignmentsViewModelFactory = AssignmentsViewModel.factory(
+            useCase = container.manageAssignmentsAndExamsUseCase,
+            attachmentStorageManager = container.attachmentStorageManager,
+            reminderScheduler = container.reminderScheduler,
+            calendarEngine = container.jalaliCalendarEngine,
+            schoolClock = container.schoolClock
+        )
+        val smartHubViewModelFactory = SmartHubViewModel.factory(
+            studyPlanUseCase = container.manageStudyPlanUseCase,
+            analyticsEngine = container.studyAnalyticsEngine,
+            assistantUseCase = container.localAssistantUseCase,
+            researchUseCase = container.manageResearchUseCase,
+            academicRepository = container.academicRepository,
+            auditStore = container.operationAuditStore,
+            calendarEngine = container.jalaliCalendarEngine,
+            schoolClock = container.schoolClock
+        )
+        val backupViewModelFactory = BackupViewModel.factory(
+            backupArchiveManager = container.backupArchiveManager,
+            attachmentStorageManager = container.attachmentStorageManager,
+            reminderScheduler = container.reminderScheduler
+        )
 
         setContent {
             val themeMode by themeRepository.themeModeFlow.collectAsStateWithLifecycle(
@@ -135,7 +182,13 @@ class MainActivity : ComponentActivity() {
                     profileUiState = profileUiState,
                     profileCallbacks = profileCallbacks,
                     subjectsUiState = subjectsUiState,
-                    subjectsCallbacks = subjectsCallbacks
+                    subjectsCallbacks = subjectsCallbacks,
+                    weeklyScheduleViewModelFactory = weeklyScheduleViewModelFactory,
+                    homeDashboardViewModelFactory = homeDashboardViewModelFactory,
+                    calendarViewModelFactory = calendarViewModelFactory,
+                    assignmentsViewModelFactory = assignmentsViewModelFactory,
+                    smartHubViewModelFactory = smartHubViewModelFactory,
+                    backupViewModelFactory = backupViewModelFactory
                 )
             }
         }

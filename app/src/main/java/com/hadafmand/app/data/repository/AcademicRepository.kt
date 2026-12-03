@@ -1,6 +1,7 @@
 package com.hadafmand.app.data.repository
 
 import androidx.room.withTransaction
+import com.hadafmand.app.core.calendar.IranWeekday
 import com.hadafmand.app.core.calendar.JalaliCalendarEngine
 import com.hadafmand.app.core.calendar.JalaliDateIntValidator
 import com.hadafmand.app.core.calendar.SchoolClock
@@ -18,7 +19,15 @@ import com.hadafmand.app.data.local.entity.ExamEntity
 import com.hadafmand.app.data.local.entity.ExamType
 import com.hadafmand.app.data.local.entity.StudySessionEntity
 import com.hadafmand.app.data.local.entity.SubjectEntity
+import com.hadafmand.app.domain.schedule.ClassSessionConflictCandidate
+import com.hadafmand.app.domain.schedule.ClassSessionConflictCheckResult
+import com.hadafmand.app.domain.schedule.ClassSessionConflictChecker
+import com.hadafmand.app.domain.schedule.ClassSessionConflictException
+import com.hadafmand.app.domain.schedule.ClassSessionScheduleMode
+import com.hadafmand.app.domain.schedule.ScheduleConflictDetail
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 
 /**
@@ -50,6 +59,12 @@ class AcademicRepository(
     private val calendarEngine: JalaliCalendarEngine,
     private val schoolClock: SchoolClock
 ) {
+    /**
+     * Serializes all class-schedule write transactions (`createClassSession`,
+     * `updateClassSession`, `deleteClassSession`) alongside Room's `withTransaction` so
+     * concurrent coroutines can never commit overlapping active class sessions.
+     */
+    private val scheduleWriteMutex = Mutex()
 
     // region Subjects
 
@@ -189,6 +204,9 @@ class AcademicRepository(
     fun observeClassSessionsForSubject(subjectId: Long): Flow<List<ClassSessionEntity>> =
         classSessionDao.observeClassSessionsForSubject(subjectId)
 
+    suspend fun getClassSessionById(id: Long): ClassSessionEntity? =
+        classSessionDao.getClassSessionById(id)
+
     suspend fun createClassSession(
         subjectId: Long,
         weekdayIndex: Int,
@@ -198,37 +216,226 @@ class AcademicRepository(
         isRecurringWeekly: Boolean = true,
         specificDateJalali: Int? = null
     ): ClassSessionEntity {
-        if (specificDateJalali != null) {
-            JalaliDateIntValidator.requireValid(specificDateJalali, calendarEngine)
+        require(subjectId > 0L) { "subjectId must be positive, got $subjectId" }
+        require(startMinuteOfDay in 0..1439) {
+            "startMinuteOfDay $startMinuteOfDay must be in 0..1439"
         }
-        return database.withTransaction {
-            val now = schoolClock.currentEpochUtcMillis()
-            val entity = ClassSessionEntity(
-                subjectId = subjectId,
-                weekdayIndex = weekdayIndex,
-                startMinuteOfDay = startMinuteOfDay,
-                endMinuteOfDay = endMinuteOfDay,
-                locationOrRoom = locationOrRoom?.trim()?.takeIf { it.isNotEmpty() },
-                isRecurringWeekly = isRecurringWeekly,
-                specificDateJalali = specificDateJalali,
-                createdAtUtcMillis = now
-            )
-            val id = classSessionDao.insertClassSession(entity)
-            entity.copy(id = id)
+        require(endMinuteOfDay in (startMinuteOfDay + 1)..1440) {
+            "endMinuteOfDay $endMinuteOfDay must be strictly greater than startMinuteOfDay ($startMinuteOfDay) and <= 1440"
+        }
+        val cleanedLocation = normalizeLocationOrRoom(locationOrRoom)
+        val resolvedMode = resolveScheduleMode(
+            isRecurringWeekly = isRecurringWeekly,
+            weekdayIndex = weekdayIndex,
+            specificDateJalali = specificDateJalali
+        )
+        val canonicalWeekdayIndex = resolvedMode.weekday.indexFromSaturday
+
+        return scheduleWriteMutex.withLock {
+            // Fail fast if Room database is closed before entering Room's TransactionExecutor
+            subjectDao.getSubjectById(subjectId)
+            database.withTransaction {
+                val targetSubject = subjectDao.getSubjectById(subjectId)
+                    ?: throw IllegalArgumentException("Referenced Subject id=$subjectId does not exist")
+                require(!targetSubject.isArchived) {
+                    "Cannot create class session for archived Subject id=$subjectId"
+                }
+
+                val activeSubjectsById = subjectDao.getActiveSubjects().associateBy { it.id }
+                val existingCandidates = classSessionDao.getAllClassSessions().map { existing ->
+                    toConflictCandidate(
+                        session = existing,
+                        activeSubjectsById = activeSubjectsById
+                    )
+                }
+                val candidate = ClassSessionConflictCandidate(
+                    sessionId = null,
+                    subjectId = subjectId,
+                    subjectTitle = targetSubject.title,
+                    subjectIsArchived = false,
+                    mode = resolvedMode,
+                    startMinuteOfDay = startMinuteOfDay,
+                    endMinuteOfDay = endMinuteOfDay,
+                    locationOrRoom = cleanedLocation
+                )
+                val referenceTodayJalaliInt = schoolClock.todayJalaliDateInt()
+                when (
+                    val checkResult = ClassSessionConflictChecker.checkForConflict(
+                        candidate = candidate,
+                        existingSessions = existingCandidates,
+                        referenceTodayJalaliInt = referenceTodayJalaliInt,
+                        excludeSessionId = null
+                    )
+                ) {
+                    is ClassSessionConflictCheckResult.Valid -> Unit
+                    is ClassSessionConflictCheckResult.Conflict -> {
+                        throw ClassSessionConflictException(
+                            conflict = checkResult.detail,
+                            message = buildConflictMessage(checkResult.detail)
+                        )
+                    }
+                }
+
+                val now = schoolClock.currentEpochUtcMillis()
+                val entity = ClassSessionEntity(
+                    subjectId = subjectId,
+                    weekdayIndex = canonicalWeekdayIndex,
+                    startMinuteOfDay = startMinuteOfDay,
+                    endMinuteOfDay = endMinuteOfDay,
+                    locationOrRoom = cleanedLocation,
+                    isRecurringWeekly = isRecurringWeekly,
+                    specificDateJalali = if (isRecurringWeekly) null else specificDateJalali,
+                    createdAtUtcMillis = now
+                )
+                val id = classSessionDao.insertClassSession(entity)
+                entity.copy(id = id)
+            }
         }
     }
 
     suspend fun updateClassSession(session: ClassSessionEntity): ClassSessionEntity {
         require(session.id > 0L) { "ClassSession id must be positive for update" }
-        if (session.specificDateJalali != null) {
-            JalaliDateIntValidator.requireValid(session.specificDateJalali, calendarEngine)
+        val cleanedLocation = normalizeLocationOrRoom(session.locationOrRoom)
+        val resolvedMode = resolveScheduleMode(
+            isRecurringWeekly = session.isRecurringWeekly,
+            weekdayIndex = session.weekdayIndex,
+            specificDateJalali = session.specificDateJalali
+        )
+        val canonicalWeekdayIndex = resolvedMode.weekday.indexFromSaturday
+
+        return scheduleWriteMutex.withLock {
+            // Fail fast if Room database is closed before entering Room's TransactionExecutor
+            classSessionDao.getClassSessionById(session.id)
+            database.withTransaction {
+                val existing = classSessionDao.getClassSessionById(session.id)
+                    ?: throw IllegalArgumentException("ClassSession with id=${session.id} does not exist")
+                val targetSubject = subjectDao.getSubjectById(session.subjectId)
+                    ?: throw IllegalArgumentException("Referenced Subject id=${session.subjectId} does not exist")
+                require(!targetSubject.isArchived) {
+                    "Cannot assign class session to archived Subject id=${session.subjectId}"
+                }
+
+                val activeSubjectsById = subjectDao.getActiveSubjects().associateBy { it.id }
+                val existingCandidates = classSessionDao.getAllClassSessions().map { persisted ->
+                    toConflictCandidate(
+                        session = persisted,
+                        activeSubjectsById = activeSubjectsById
+                    )
+                }
+                val candidate = ClassSessionConflictCandidate(
+                    sessionId = existing.id,
+                    subjectId = session.subjectId,
+                    subjectTitle = targetSubject.title,
+                    subjectIsArchived = false,
+                    mode = resolvedMode,
+                    startMinuteOfDay = session.startMinuteOfDay,
+                    endMinuteOfDay = session.endMinuteOfDay,
+                    locationOrRoom = cleanedLocation
+                )
+                val referenceTodayJalaliInt = schoolClock.todayJalaliDateInt()
+                when (
+                    val checkResult = ClassSessionConflictChecker.checkForConflict(
+                        candidate = candidate,
+                        existingSessions = existingCandidates,
+                        referenceTodayJalaliInt = referenceTodayJalaliInt,
+                        excludeSessionId = existing.id
+                    )
+                ) {
+                    is ClassSessionConflictCheckResult.Valid -> Unit
+                    is ClassSessionConflictCheckResult.Conflict -> {
+                        throw ClassSessionConflictException(
+                            conflict = checkResult.detail,
+                            message = buildConflictMessage(checkResult.detail)
+                        )
+                    }
+                }
+
+                val updated = session.copy(
+                    id = existing.id,
+                    weekdayIndex = canonicalWeekdayIndex,
+                    locationOrRoom = cleanedLocation,
+                    specificDateJalali = if (session.isRecurringWeekly) null else session.specificDateJalali,
+                    createdAtUtcMillis = existing.createdAtUtcMillis
+                )
+                classSessionDao.updateClassSession(updated)
+                updated
+            }
         }
-        classSessionDao.updateClassSession(session)
-        return session
     }
 
-    suspend fun deleteClassSession(id: Long): Boolean =
-        classSessionDao.deleteClassSessionById(id) > 0
+    suspend fun deleteClassSession(id: Long): Boolean = scheduleWriteMutex.withLock {
+        // Fail fast if Room database is closed before entering Room's TransactionExecutor
+        classSessionDao.getClassSessionById(id)
+        database.withTransaction {
+            classSessionDao.deleteClassSessionById(id) > 0
+        }
+    }
+
+    private fun resolveScheduleMode(
+        isRecurringWeekly: Boolean,
+        weekdayIndex: Int,
+        specificDateJalali: Int?
+    ): ClassSessionScheduleMode {
+        return if (isRecurringWeekly) {
+            require(specificDateJalali == null) {
+                "Recurring weekly class session must not specify specificDateJalali (got $specificDateJalali)"
+            }
+            require(weekdayIndex in 0..6) {
+                "weekdayIndex $weekdayIndex is invalid (expected 0..6)"
+            }
+            ClassSessionScheduleMode.RecurringWeekly(
+                weekday = IranWeekday.fromIndexFromSaturday(weekdayIndex)
+            )
+        } else {
+            val dateInt = requireNotNull(specificDateJalali) {
+                "Non-recurring class session must specify specificDateJalali"
+            }
+            val parsedDate = JalaliDateIntValidator.parseOrThrow(dateInt, calendarEngine)
+            val canonicalWeekday = calendarEngine.weekdayOf(parsedDate)
+            ClassSessionScheduleMode.SpecificDate(
+                jalaliDate = parsedDate,
+                weekday = canonicalWeekday
+            )
+        }
+    }
+
+    private fun toConflictCandidate(
+        session: ClassSessionEntity,
+        activeSubjectsById: Map<Long, SubjectEntity>
+    ): ClassSessionConflictCandidate {
+        val activeSubject = activeSubjectsById[session.subjectId]
+        val mode = if (session.isRecurringWeekly) {
+            ClassSessionScheduleMode.RecurringWeekly(
+                weekday = IranWeekday.fromIndexFromSaturday(session.weekdayIndex)
+            )
+        } else {
+            val dateInt = requireNotNull(session.specificDateJalali) {
+                "Persisted non-recurring ClassSession id=${session.id} is missing specificDateJalali"
+            }
+            val parsedDate = JalaliDateIntValidator.parseOrThrow(dateInt, calendarEngine)
+            ClassSessionScheduleMode.SpecificDate(
+                jalaliDate = parsedDate,
+                weekday = calendarEngine.weekdayOf(parsedDate)
+            )
+        }
+        return ClassSessionConflictCandidate(
+            sessionId = session.id,
+            subjectId = session.subjectId,
+            subjectTitle = activeSubject?.title,
+            subjectIsArchived = activeSubject == null,
+            mode = mode,
+            startMinuteOfDay = session.startMinuteOfDay,
+            endMinuteOfDay = session.endMinuteOfDay,
+            locationOrRoom = session.locationOrRoom
+        )
+    }
+
+    private fun buildConflictMessage(detail: ScheduleConflictDetail): String {
+        val subjectLabel = detail.conflictingSubjectTitle ?: "subjectId=${detail.conflictingSubjectId}"
+        return "Class session conflicts (${detail.conflictKind}) with '$subjectLabel' " +
+            "on ${detail.conflictingMode.weekday.persianName} " +
+            "[${detail.conflictingStartMinuteOfDay}, ${detail.conflictingEndMinuteOfDay})"
+    }
 
     // endregion
 
@@ -243,6 +450,9 @@ class AcademicRepository(
 
     fun observeAssignmentsByStatus(status: AssignmentStatus): Flow<List<AssignmentEntity>> =
         assignmentDao.observeAssignmentsByStatus(status)
+
+    fun observeAssignmentsForSubject(subjectId: Long): Flow<List<AssignmentEntity>> =
+        assignmentDao.observeAssignmentsForSubject(subjectId)
 
     suspend fun getAssignmentById(id: Long): AssignmentEntity? = assignmentDao.getAssignmentById(id)
 
@@ -287,10 +497,16 @@ class AcademicRepository(
         return database.withTransaction {
             val existing = assignmentDao.getAssignmentById(assignment.id)
                 ?: throw IllegalArgumentException("Assignment with id=${assignment.id} does not exist")
+            val resolvedSnapshot = if (assignment.subjectId != null && assignment.subjectId != existing.subjectId) {
+                resolveSubjectSnapshot(assignment.subjectId, null)
+            } else {
+                assignment.subjectNameSnapshot.trim()
+            }
             val now = maxOf(schoolClock.currentEpochUtcMillis(), existing.createdAtUtcMillis)
             val updated = assignment.copy(
                 title = assignment.title.trim(),
-                subjectNameSnapshot = assignment.subjectNameSnapshot.trim(),
+                description = assignment.description?.trim()?.takeIf { it.isNotEmpty() },
+                subjectNameSnapshot = resolvedSnapshot,
                 createdAtUtcMillis = existing.createdAtUtcMillis,
                 updatedAtUtcMillis = now
             )
@@ -324,7 +540,9 @@ class AcademicRepository(
         }
     }
 
-    suspend fun deleteAssignment(id: Long): Boolean = assignmentDao.deleteAssignmentById(id) > 0
+    suspend fun deleteAssignment(id: Long): Boolean = database.withTransaction {
+        assignmentDao.deleteAssignmentById(id) > 0
+    }
 
     // endregion
 
@@ -341,6 +559,9 @@ class AcademicRepository(
         JalaliDateIntValidator.requireValid(fromDateJalali, calendarEngine)
         return examDao.observeUpcomingExams(fromDateJalali)
     }
+
+    fun observeExamsForSubject(subjectId: Long): Flow<List<ExamEntity>> =
+        examDao.observeExamsForSubject(subjectId)
 
     suspend fun getExamById(id: Long): ExamEntity? = examDao.getExamById(id)
 
@@ -385,10 +606,16 @@ class AcademicRepository(
         return database.withTransaction {
             val existing = examDao.getExamById(exam.id)
                 ?: throw IllegalArgumentException("Exam with id=${exam.id} does not exist")
+            val resolvedSnapshot = if (exam.subjectId != null && exam.subjectId != existing.subjectId) {
+                resolveSubjectSnapshot(exam.subjectId, null)
+            } else {
+                exam.subjectNameSnapshot.trim()
+            }
             val now = maxOf(schoolClock.currentEpochUtcMillis(), existing.createdAtUtcMillis)
             val updated = exam.copy(
                 title = exam.title.trim(),
-                subjectNameSnapshot = exam.subjectNameSnapshot.trim(),
+                syllabusNotes = exam.syllabusNotes?.trim()?.takeIf { it.isNotEmpty() },
+                subjectNameSnapshot = resolvedSnapshot,
                 createdAtUtcMillis = existing.createdAtUtcMillis,
                 updatedAtUtcMillis = now
             )
@@ -413,7 +640,20 @@ class AcademicRepository(
         }
     }
 
-    suspend fun deleteExam(id: Long): Boolean = examDao.deleteExamById(id) > 0
+    suspend fun clearExamScore(id: Long): Boolean = database.withTransaction {
+        val existing = examDao.getExamById(id) ?: return@withTransaction false
+        val now = maxOf(schoolClock.currentEpochUtcMillis(), existing.createdAtUtcMillis)
+        examDao.updateExamScore(
+            id = id,
+            scoreObtained = null,
+            maxScore = null,
+            updatedAtUtcMillis = now
+        ) > 0
+    }
+
+    suspend fun deleteExam(id: Long): Boolean = database.withTransaction {
+        examDao.deleteExamById(id) > 0
+    }
 
     // endregion
 
@@ -508,5 +748,19 @@ class AcademicRepository(
                 .replace(Regex("[ \\t\\n\\r]+"), " ")
                 .trim()
                 .lowercase(Locale.ROOT)
+        internal fun normalizeLocationOrRoom(rawLocation: String?): String? {
+            if (rawLocation == null) return null
+            val cleaned = rawLocation
+                .replace('\u00A0', ' ')
+                .replace('\u000B', ' ')
+                .replace('\u000C', ' ')
+                .replace(Regex("[ \\t\\n\\r]+"), " ")
+                .trim()
+            if (cleaned.isEmpty()) return null
+            require(cleaned.length <= ClassSessionEntity.MAX_LOCATION_LENGTH) {
+                "locationOrRoom length ${cleaned.length} exceeds maximum allowed ${ClassSessionEntity.MAX_LOCATION_LENGTH} characters"
+            }
+            return cleaned
+        }
     }
 }

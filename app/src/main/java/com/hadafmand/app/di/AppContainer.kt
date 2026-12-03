@@ -1,20 +1,36 @@
 package com.hadafmand.app.di
 
 import android.content.Context
+import com.hadafmand.app.core.backup.BackupArchiveManager
 import com.hadafmand.app.core.calendar.JalaliCalendarEngine
 import com.hadafmand.app.core.calendar.SchoolClock
+import com.hadafmand.app.core.holidays.CalendarOverlayStore
 import com.hadafmand.app.core.holidays.HolidayPackLoadState
+import com.hadafmand.app.core.holidays.MonthlyCalendarCheckManager
 import com.hadafmand.app.core.holidays.OfficialHolidayPackManager
 import com.hadafmand.app.core.preferences.StudyPreferencesRepository
 import com.hadafmand.app.core.preferences.ThemePreferencesRepository
+import com.hadafmand.app.core.storage.AttachmentStorageManager
+import com.hadafmand.app.core.storage.OperationAuditStore
+import com.hadafmand.app.core.storage.ResearchStore
+import com.hadafmand.app.core.storage.TimetableImageStore
+import com.hadafmand.app.core.work.ReminderScheduler
 import com.hadafmand.app.data.local.db.HadafmandDatabase
 import com.hadafmand.app.data.repository.AcademicRepository
 import com.hadafmand.app.data.repository.AttachmentRepository
 import com.hadafmand.app.data.repository.MetadataRepository
 import com.hadafmand.app.data.repository.ReminderRepository
 import com.hadafmand.app.data.repository.StudyPlanRepository
+import com.hadafmand.app.domain.analytics.StudyAnalyticsEngine
+import com.hadafmand.app.domain.assignments.ManageAssignmentsAndExamsUseCase
+import com.hadafmand.app.domain.assistant.LocalAssistantUseCase
+import com.hadafmand.app.domain.calendar.ManageCalendarUseCase
 import com.hadafmand.app.domain.onboarding.CompleteOnboardingUseCase
+import com.hadafmand.app.domain.planner.ManageStudyPlanUseCase
 import com.hadafmand.app.domain.profile.UpdateStudentProfileUseCase
+import com.hadafmand.app.domain.research.ManageResearchUseCase
+import com.hadafmand.app.domain.schedule.ManageTimetableImageUseCase
+import com.hadafmand.app.domain.schedule.ManageWeeklyScheduleUseCase
 import com.hadafmand.app.domain.subject.ManageSubjectsUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -24,16 +40,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import java.io.File
 
 /**
  * Lightweight, offline-only application dependency container using constructor injection.
- *
- * Phase 2 Sub-phase A initialized the container foundation and preferences storage.
- * Phase 2 Sub-phase B adds the standalone Jalali calendar engine and school clock.
- * Phase 2 Sub-phase D wires the offline versioned official holiday pack manager and
- * non-blocking background initialization with controlled single-flight retry on [Dispatchers.IO].
- * Phase 2 Sub-phase E wires the singleton Room database (`hadafmand.db`) and the 5 local
- * repositories lazily so no heavy database I/O occurs on the main thread during Cold Start.
  */
 class AppContainer(
     context: Context,
@@ -66,6 +76,36 @@ class AppContainer(
                 context = applicationContext,
                 calendarEngine = jalaliCalendarEngine
             )
+    }
+
+    val calendarOverlayStore: CalendarOverlayStore by lazy {
+        CalendarOverlayStore(
+            context = applicationContext,
+            calendarEngine = jalaliCalendarEngine,
+            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
+    val monthlyCalendarCheckManager: MonthlyCalendarCheckManager by lazy {
+        MonthlyCalendarCheckManager(
+            context = applicationContext,
+            holidayPackManager = officialHolidayPackManager,
+            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
+    val operationAuditStore: OperationAuditStore by lazy {
+        OperationAuditStore(
+            storageDir = File(applicationContext.filesDir, OperationAuditStore.DEFAULT_SUBDIR),
+            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
+    val researchStore: ResearchStore by lazy {
+        ResearchStore(
+            storageDir = File(applicationContext.filesDir, ResearchStore.DEFAULT_SUBDIR),
+            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+        )
     }
 
     val hadafmandDatabase: HadafmandDatabase by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -126,6 +166,40 @@ class AppContainer(
         )
     }
 
+    val attachmentStorageManager: AttachmentStorageManager by lazy {
+        AttachmentStorageManager(
+            context = applicationContext,
+            metadataRepository = metadataRepository,
+            attachmentRepository = attachmentRepository,
+            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
+    val reminderScheduler: ReminderScheduler by lazy {
+        ReminderScheduler(
+            context = applicationContext,
+            reminderRepository = reminderRepository,
+            academicRepository = academicRepository,
+            studyPlanRepository = studyPlanRepository,
+            schoolClock = schoolClock
+        )
+    }
+
+    val backupArchiveManager: BackupArchiveManager by lazy {
+        BackupArchiveManager(
+            context = applicationContext,
+            database = hadafmandDatabase,
+            metadataRepository = metadataRepository,
+            attachmentStorageManager = attachmentStorageManager,
+            calendarOverlayStore = calendarOverlayStore,
+            operationAuditStore = operationAuditStore,
+            researchStore = researchStore,
+            studyPreferencesRepository = studyPreferencesRepository,
+            themePreferencesRepository = themePreferencesRepository,
+            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
     private val profilePersistenceMutex = Mutex()
 
     val completeOnboardingUseCase: CompleteOnboardingUseCase by lazy {
@@ -152,25 +226,113 @@ class AppContainer(
         )
     }
 
+    val timetableImageStore: TimetableImageStore by lazy {
+        TimetableImageStore(
+            context = applicationContext,
+            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
+    val manageTimetableImageUseCase: ManageTimetableImageUseCase by lazy {
+        ManageTimetableImageUseCase(
+            storage = timetableImageStore
+        )
+    }
+
+    val manageWeeklyScheduleUseCase: ManageWeeklyScheduleUseCase by lazy {
+        ManageWeeklyScheduleUseCase(
+            academicRepository = academicRepository,
+            metadataRepository = metadataRepository,
+            schoolClock = schoolClock,
+            calendarEngine = jalaliCalendarEngine
+        )
+    }
+
+    val manageAssignmentsAndExamsUseCase: ManageAssignmentsAndExamsUseCase by lazy {
+        ManageAssignmentsAndExamsUseCase(
+            academicRepository = academicRepository,
+            attachmentRepository = attachmentRepository,
+            reminderRepository = reminderRepository,
+            calendarEngine = jalaliCalendarEngine,
+            schoolClock = schoolClock,
+            auditStore = operationAuditStore,
+            onOwnerRemindersCancelled = { assignmentId, examId ->
+                runCatching {
+                    reminderScheduler.cancelRemindersForOwner(
+                        assignmentId = assignmentId,
+                        examId = examId
+                    )
+                }
+            }
+        )
+    }
+
+    val manageCalendarUseCase: ManageCalendarUseCase by lazy {
+        ManageCalendarUseCase(
+            calendarEngine = jalaliCalendarEngine,
+            schoolClock = schoolClock,
+            holidayPackManager = officialHolidayPackManager,
+            overlayStore = calendarOverlayStore,
+            academicRepository = academicRepository,
+            studyPlanRepository = studyPlanRepository
+        )
+    }
+
+    val manageStudyPlanUseCase: ManageStudyPlanUseCase by lazy {
+        ManageStudyPlanUseCase(
+            studyPlanRepository = studyPlanRepository,
+            academicRepository = academicRepository,
+            metadataRepository = metadataRepository,
+            studyPreferencesRepository = studyPreferencesRepository,
+            holidayPackManager = officialHolidayPackManager,
+            overlayStore = calendarOverlayStore,
+            calendarEngine = jalaliCalendarEngine,
+            schoolClock = schoolClock,
+            auditStore = operationAuditStore,
+            onPlanItemCompleted = { planItemId ->
+                runCatching {
+                    reminderScheduler.cancelRemindersForOwner(planItemId = planItemId)
+                }
+            }
+        )
+    }
+
+    val studyAnalyticsEngine: StudyAnalyticsEngine by lazy {
+        StudyAnalyticsEngine(
+            academicRepository = academicRepository,
+            studyPlanRepository = studyPlanRepository,
+            metadataRepository = metadataRepository,
+            calendarEngine = jalaliCalendarEngine,
+            schoolClock = schoolClock
+        )
+    }
+
+    val localAssistantUseCase: LocalAssistantUseCase by lazy {
+        LocalAssistantUseCase(
+            academicRepository = academicRepository,
+            assignmentsUseCase = manageAssignmentsAndExamsUseCase,
+            calendarUseCase = manageCalendarUseCase,
+            studyPlanUseCase = manageStudyPlanUseCase,
+            analyticsEngine = studyAnalyticsEngine,
+            auditStore = operationAuditStore,
+            calendarEngine = jalaliCalendarEngine,
+            schoolClock = schoolClock
+        )
+    }
+
+    val manageResearchUseCase: ManageResearchUseCase by lazy {
+        ManageResearchUseCase(
+            researchStore = researchStore,
+            schoolClock = schoolClock
+        )
+    }
+
     private val holidayPackInitLock = Any()
 
     @Volatile
     var holidayPackInitJob: Job? = null
         private set
 
-    /**
-     * Triggers controlled, non-blocking startup loading (or retry after [HolidayPackLoadState.Error]
-     * or [HolidayPackLoadState.RecoveryPending]) of the active official holiday pack on
-     * [applicationScope] without blocking the main thread during Cold Start.
-     *
-     * Concurrency & retry guarantees:
-     * - If an initialization/retry job is currently active, returns the exact in-flight [Job]
-     *   so concurrent callers never trigger duplicate parallel recovery runs.
-     * - If [OfficialHolidayPackManager.loadStateFlow] is already [HolidayPackLoadState.Ready],
-     *   short-circuits without launching a redundant load.
-     * - If the previous attempt ended in [HolidayPackLoadState.Error] or
-     *   [HolidayPackLoadState.RecoveryPending], launches a single controlled retry job.
-     */
     fun initializeOfficialHolidayPackAsync(): Job {
         return synchronized(holidayPackInitLock) {
             val currentJob = holidayPackInitJob
@@ -199,11 +361,6 @@ class AppContainer(
     var schoolTimeZoneInitJob: Job? = null
         private set
 
-    /**
-     * Triggers controlled, non-blocking startup hydration of [SchoolClock] from the persisted
-     * authoritative `system_metadata.schoolTimeZoneId` on [applicationScope] (IO) without
-     * blocking the main thread during Cold Start.
-     */
     fun initializeSchoolTimeZoneAsync(): Job {
         return synchronized(schoolTimeZoneInitLock) {
             val currentJob = schoolTimeZoneInitJob
@@ -226,10 +383,6 @@ class AppContainer(
     var profileSyncRecoveryJob: Job? = null
         private set
 
-    /**
-     * Triggers controlled, non-blocking startup reconciliation of any unfinished Room+DataStore
-     * pending profile mutation journal on [applicationScope] (IO) without blocking Cold Start.
-     */
     fun initializeProfileSyncRecoveryAsync(): Job {
         return synchronized(profileSyncRecoveryLock) {
             val currentJob = profileSyncRecoveryJob
@@ -242,8 +395,7 @@ class AppContainer(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
-                    // Non-fatal in Application.onCreate; ProfileViewModel explicitly surfaces
-                    // startup reconciliation errors and provides a Retry action (P3C-LOW-02).
+                    // Non-fatal in Application.onCreate; ProfileViewModel surfaces recovery actions.
                 }
             }.also { created ->
                 profileSyncRecoveryJob = created
@@ -251,10 +403,38 @@ class AppContainer(
         }
     }
 
+    private val backgroundMaintenanceLock = Any()
+
+    @Volatile
+    var backgroundMaintenanceJob: Job? = null
+        private set
+
     /**
-     * Explicitly requests a controlled retry when holiday pack loading is in
-     * [HolidayPackLoadState.Error] or [HolidayPackLoadState.RecoveryPending].
-     * Coalesces concurrent retries under the same lock as [initializeOfficialHolidayPackAsync].
+     * Non-blocking startup hydration & crash-recovery pass for auxiliary stores, interrupted
+     * `.hdfbak` restores, attachment GC, and WorkManager reminder reconciliation.
      */
+    fun initializeBackgroundMaintenanceAsync(): Job {
+        return synchronized(backgroundMaintenanceLock) {
+            val currentJob = backgroundMaintenanceJob
+            if (currentJob != null && currentJob.isActive) {
+                return@synchronized currentJob
+            }
+            applicationScope.launch {
+                try {
+                    runCatching { calendarOverlayStore.ensureLoaded() }
+                    runCatching { operationAuditStore.ensureLoaded() }
+                    runCatching { researchStore.ensureLoaded() }
+                    runCatching { backupArchiveManager.reconcileInterruptedRestoreOnStartup() }
+                    runCatching { attachmentStorageManager.runIdempotentGarbageCollection() }
+                    runCatching { reminderScheduler.reconcileRemindersOnStartup() }
+                } catch (ce: CancellationException) {
+                    throw ce
+                }
+            }.also { created ->
+                backgroundMaintenanceJob = created
+            }
+        }
+    }
+
     fun retryOfficialHolidayPackLoadAsync(): Job = initializeOfficialHolidayPackAsync()
 }

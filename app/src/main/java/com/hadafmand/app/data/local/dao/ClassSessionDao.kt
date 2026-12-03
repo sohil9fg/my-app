@@ -23,6 +23,9 @@ interface ClassSessionDao {
     @Query("SELECT * FROM class_sessions WHERE id = :id LIMIT 1")
     suspend fun getClassSessionById(id: Long): ClassSessionEntity?
 
+    @Query("SELECT * FROM class_sessions ORDER BY weekdayIndex ASC, startMinuteOfDay ASC, id ASC")
+    suspend fun getAllClassSessions(): List<ClassSessionEntity>
+
     @Query("SELECT * FROM class_sessions WHERE subjectId = :subjectId")
     suspend fun getClassSessionsForSubject(subjectId: Long): List<ClassSessionEntity>
 

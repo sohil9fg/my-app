@@ -77,6 +77,9 @@ import com.hadafmand.app.domain.profile.StudentProfileSnapshot
 import com.hadafmand.app.ui.onboarding.DailyTargetInputUnit
 import com.hadafmand.app.ui.onboarding.EducationStage
 import com.hadafmand.app.ui.onboarding.OnboardingValidation
+import com.hadafmand.app.ui.profile.BackupCallbacks
+import com.hadafmand.app.ui.profile.BackupSectionCard
+import com.hadafmand.app.ui.profile.BackupUiState
 import com.hadafmand.app.ui.profile.ProfileEditForm
 import com.hadafmand.app.ui.profile.ProfileFieldErrors
 import com.hadafmand.app.ui.profile.ProfileLoadStatus
@@ -115,6 +118,9 @@ fun ProfileScreen(
     profileCallbacks: ProfileCallbacks? = null,
     activeSubjectsCount: Int? = null,
     onOpenSubjects: (() -> Unit)? = null,
+    onOpenWeeklySchedule: (() -> Unit)? = null,
+    backupUiState: BackupUiState? = null,
+    backupCallbacks: BackupCallbacks? = null,
     modifier: Modifier = Modifier
 ) {
     // Prevent accidental back navigation while saving; cancel edit mode cleanly when idle.
@@ -239,6 +245,23 @@ fun ProfileScreen(
                     ProfileSubjectsNavigationCard(
                         activeSubjectsCount = activeSubjectsCount,
                         onOpenSubjects = onOpenSubjects
+                    )
+                }
+            }
+
+            if (onOpenWeeklySchedule != null && profileUiState?.isEditing != true) {
+                item(key = "profile_weekly_schedule_entry") {
+                    ProfileWeeklyScheduleNavigationCard(
+                        onOpenWeeklySchedule = onOpenWeeklySchedule
+                    )
+                }
+            }
+
+            if (backupUiState != null && backupCallbacks != null && profileUiState?.isEditing != true) {
+                item(key = "profile_backup_section") {
+                    BackupSectionCard(
+                        uiState = backupUiState,
+                        callbacks = backupCallbacks
                     )
                 }
             }
@@ -1407,6 +1430,72 @@ private fun ProfileSubjectsNavigationCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = stringResource(R.string.profile_subjects_open_cd),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileWeeklyScheduleNavigationCard(
+    onOpenWeeklySchedule: () -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("profile_weekly_schedule_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClick = onOpenWeeklySchedule
+                )
+                .padding(16.dp)
+                .testTag("profile_btn_weekly_schedule"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.profile_weekly_schedule_card_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.profile_weekly_schedule_card_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = stringResource(R.string.profile_weekly_schedule_open_cd),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp)
             )

@@ -51,10 +51,23 @@ data class ClassSessionEntity(
         require(endMinuteOfDay in (startMinuteOfDay + 1)..1440) {
             "endMinuteOfDay $endMinuteOfDay must be strictly greater than startMinuteOfDay ($startMinuteOfDay) and <= 1440"
         }
-        if (!isRecurringWeekly) {
+        if (isRecurringWeekly) {
+            require(specificDateJalali == null) {
+                "Recurring weekly class session must not specify specificDateJalali (got $specificDateJalali)"
+            }
+        } else {
             require(specificDateJalali != null) {
                 "Non-recurring class session must specify specificDateJalali"
             }
         }
+        if (locationOrRoom != null) {
+            require(locationOrRoom.length <= MAX_LOCATION_LENGTH) {
+                "locationOrRoom length ${locationOrRoom.length} exceeds maximum allowed $MAX_LOCATION_LENGTH characters"
+            }
+        }
+    }
+
+    companion object {
+        const val MAX_LOCATION_LENGTH: Int = 80
     }
 }

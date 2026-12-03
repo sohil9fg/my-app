@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">هدفمند</string>
     <string name="app_subtitle">دستیار هوشمند، شخصی و آفلاین‌محور تحصیل</string>
-    <string name="phase_one_badge">نسخه پایه — مرحله اول (اسکلت معماری)</string>
+    <string name="phase_one_badge">۱۰۰٪ آفلاین، خصوصی و بدون سرور</string>
 
     <!-- Bottom Navigation Labels -->
     <string name="nav_home">خانه</string>
@@ -12,20 +12,20 @@
 
     <!-- Home Screen -->
     <string name="home_greeting_title">به هدفمند خوش آمدید</string>
-    <string name="home_greeting_body">محیط یادگیری راست‌به‌چپ، ۱۰۰٪ آفلاین و بدون سرور برای دانش‌آموزان متوسطه اول و دوم آماده است.</string>
+    <string name="home_greeting_body">محیط یادگیری راست‌به‌چپ، ۱۰۰٪ آفلاین و امن برای مدیریت کلاس‌ها، تکالیف، تقویم شمسی و برنامه‌ریزی هوشمند آماده است.</string>
     <string name="home_quick_access_title">دسترسی سریع به بخش‌ها</string>
-    <string name="home_foundation_title">وضعیت زیرساخت مرحله اول</string>
+    <string name="home_foundation_title">تضمین‌های امنیتی و حریم خصوصی</string>
     <string name="home_foundation_offline">۱۰۰٪ آفلاین و بدون سرور اختصاصی</string>
-    <string name="home_foundation_privacy">بدون Firebase و بدون کلید API داخلی</string>
-    <string name="home_foundation_rtl">چیدمان فارسی راست‌به‌چپ با فونت وزیرمتن</string>
-    <string name="home_foundation_workmanager">آماده برای زمان‌بندی محلی با WorkManager</string>
+    <string name="home_foundation_privacy">بدون Firebase، بدون ردیابی و بدون کلید API داخلی</string>
+    <string name="home_foundation_rtl">چیدمان فارسی راست‌به‌چپ با فونت محلی وزیرمتن</string>
+    <string name="home_foundation_workmanager">یادآورها و پشتیبان رمزنگاری‌شده محلی (.hdfbak)</string>
     <string name="home_banner_cd">بنر محیط مطالعه هدفمند</string>
 
     <!-- Calendar Screen -->
     <string name="calendar_title">تقویم شمسی</string>
-    <string name="calendar_subtitle">موتور تبدیل تاریخ جلالی و تعطیلات رسمی (Asia/Tehran)</string>
-    <string name="calendar_phase_notice_title">اسکلت تقویم آماده توسعه مرحله دوم است</string>
-    <string name="calendar_phase_notice_body">در مرحله دوم، موتور تقویم شمسی نجومی (مؤسسه ژئوفیزیک)، بسته‌های تعطیلات ۱۴۰۴ تا ۱۴۰۶ و تشخیص تداخل زمانی کلاس‌ها و امتحانات به این صفحه متصل می‌شوند.</string>
+    <string name="calendar_subtitle">تقویم سه‌لایه ایران، تعطیلات رسمی، تعطیلی مدرسه و برنامه روزانه</string>
+    <string name="calendar_phase_notice_title">تقویم سه‌لایه آفلاین</string>
+    <string name="calendar_phase_notice_body">لایه ۱ (تعطیلات رسمی کشور) فقط‌خواندنی است؛ لایه ۲ (تعطیلی اضطراری مدرسه) و لایه ۳ (روز آزاد شخصی) به‌صورت مستقل مدیریت می‌شوند.</string>
     <string name="weekday_sat">ش</string>
     <string name="weekday_sun">ی</string>
     <string name="weekday_mon">د</string>
@@ -36,36 +36,36 @@
 
     <!-- Assignments Screen -->
     <string name="assignments_title">تکالیف و امتحانات</string>
-    <string name="assignments_subtitle">مدیریت تکالیف درسی، آزمون‌ها و پیوست‌های تصویری</string>
+    <string name="assignments_subtitle">مدیریت تکالیف، امتحانات، نمره‌ها، پیوست‌ها و یادآورهای آفلاین</string>
     <string name="filter_all">همه</string>
     <string name="filter_homework">تکالیف</string>
     <string name="filter_exams">امتحانات</string>
     <string name="assignments_empty_title">هنوز تکلیف یا امتحانی ثبت نشده است</string>
-    <string name="assignments_empty_body">ذخیره‌سازی محلی Room، پیوست‌های تصویری و یادآورهای WorkManager طبق طرح فنی نسخه ۱.۵ در مرحله دوم به این بخش اضافه می‌شوند.</string>
+    <string name="assignments_empty_body">با دکمه‌های زیر نخستین تکلیف یا امتحان خود را ثبت کنید، پیوست تصویری بیفزایید و یادآور محلی تنظیم کنید.</string>
 
     <!-- Smart Screen -->
     <string name="smart_title">بخش هوشمند</string>
-    <string name="smart_subtitle">برنامه‌ریزی تطبیقی، شناخت الگوی یادگیری و پژوهش علمی</string>
-    <string name="smart_scope_title">مرزهای شفاف مرحله اول</string>
-    <string name="smart_scope_body">در این مرحله تنها اسکلت رابط کاربری و ناوبری ساخته شده است. دستیار قاعده‌محور فارسی، حافظه الگوی یادگیری، نگهبان منابع رم/دما و موتور پژوهش علمی در مراحل بعدی و بدون اتصال اجباری به سرور پیاده‌سازی می‌شوند.</string>
+    <string name="smart_subtitle">برنامه‌ریز تطبیقی، گزارش یادگیری، دستیار محلی و پژوهش علمی</string>
+    <string name="smart_scope_title">هوشمندی آفلاین و شفاف</string>
+    <string name="smart_scope_body">برنامه‌ریزی بدون تداخل، تحلیل واقعی مطالعه، دستیار فارسی با پیش‌نمایش و تأیید و محیط پژوهش مستقل، همگی روی دستگاه شما اجرا می‌شوند.</string>
     <string name="smart_pillar_planner_title">برنامه‌ریز هوشمند روزانه</string>
     <string name="smart_pillar_planner_desc">تولید برنامه متناسب با کلاس‌ها، امتحانات و حفظ نسخه پایه برای مقایسه.</string>
     <string name="smart_pillar_memory_title">حافظه الگوی یادگیری</string>
     <string name="smart_pillar_memory_desc">یادگیری بازه طلایی تمرکز و دقت تخمین زمان دانش‌آموز به صورت محلی.</string>
     <string name="smart_pillar_research_title">پژوهش علمی با دروازه رضایت</string>
-    <string name="smart_pillar_research_desc">آماده‌سازی بسته پژوهش و ثبت اجازه پیشینی پیش از هرگونه ارسال اختیاری.</string>
+    <string name="smart_pillar_research_desc">آماده‌سازی بسته پژوهش و ثبت اجازه پیشینی پیش از هرگونه اجرا یا اشتراک اختیاری.</string>
 
     <!-- Profile Screen -->
     <string name="profile_title">پروفایل و تنظیمات</string>
-    <string name="profile_subtitle">ظاهر برنامه، حریم خصوصی و مشخصات فنی</string>
+    <string name="profile_subtitle">اطلاعات تحصیلی، پشتیبان رمزنگاری‌شده و تنظیمات</string>
     <string name="profile_theme_section">حالت نمایش (ذخیره در DataStore)</string>
     <string name="theme_system">مطابق سیستم</string>
     <string name="theme_light">پوسته روشن</string>
     <string name="theme_dark">پوسته تاریک</string>
-    <string name="profile_security_title">تضمین‌های حریم خصوصی مرحله اول</string>
-    <string name="profile_security_body">پشتیبان‌گیری خودکار ابری اندروید غیرفعال است (allowBackup=false)، هیچ کلید API داخلی وجود ندارد و تمامی وابستگی‌های Firebase حذف شده‌اند.</string>
+    <string name="profile_security_title">تضمین‌های امنیت و حریم خصوصی</string>
+    <string name="profile_security_body">پشتیبان‌گیری خودکار ابری اندروید غیرفعال است (allowBackup=false)، هیچ کلید API داخلی وجود ندارد، تمامی داده‌ها روی دستگاه ذخیره می‌شوند و پشتیبان محلی با AES-256-GCM رمزنگاری می‌شود.</string>
     <string name="profile_tech_package">شناسه بسته: com.hadafmand.app</string>
-    <string name="profile_tech_spec">مبنای معماری: طرح فنی هدفمند نسخه ۱.۵</string>
+    <string name="profile_tech_spec">مبنای معماری: طرح فنی جامع هدفمند نسخه ۱.۵ / ۱.۶</string>
     <string name="profile_logo_cd">نشان اپلیکیشن هدفمند</string>
 
     <!-- Phase 3 Sub-phase B: Onboarding -->
@@ -214,4 +214,86 @@
     <string name="subjects_detail_label_difficulty">سطح دشواری</string>
     <string name="subjects_detail_label_status">وضعیت درس</string>
     <string name="subjects_archive_preserve_note">بایگانی درس هیچ‌یک از تکالیف، امتحانات و سوابق مطالعه قبلی را حذف نمی‌کند.</string>
+
+    <!-- Phase 3 Sub-phase E Step 3: Weekly Class Schedule & Timetable Image -->
+    <string name="calendar_btn_weekly_schedule">مدیریت برنامه هفتگی کلاس‌ها</string>
+    <string name="calendar_weekly_schedule_card_title">برنامه هفتگی کلاس‌ها</string>
+    <string name="calendar_weekly_schedule_card_subtitle">ثبت کلاس‌های هفتگی و جلسات تاریخ‌دار (جبرانی)، تشخیص تداخل و نگهداری عکس برنامه مدرسه</string>
+    <string name="profile_weekly_schedule_card_title">برنامه هفتگی کلاس‌ها</string>
+    <string name="profile_weekly_schedule_card_subtitle">دسترسی سریع به برنامه کلاسی شنبه تا جمعه و عکس برنامه هفتگی</string>
+    <string name="profile_weekly_schedule_open_cd">ورود به برنامه هفتگی کلاس‌ها</string>
+
+    <string name="weekly_schedule_title">برنامه هفتگی کلاس‌ها</string>
+    <string name="weekly_schedule_back_cd">بازگشت</string>
+    <string name="weekly_schedule_mode_daily">نمای روزانه</string>
+    <string name="weekly_schedule_mode_weekly">نمای هفتگی</string>
+    <string name="weekly_schedule_prev_week_cd">هفته قبل</string>
+    <string name="weekly_schedule_next_week_cd">هفته بعد</string>
+    <string name="weekly_schedule_btn_current_week">هفته جاری</string>
+    <string name="weekly_schedule_today_badge">امروز</string>
+    <string name="weekly_schedule_fab_add">کلاس جدید</string>
+    <string name="weekly_schedule_loading_message">در حال بارگذاری برنامه هفتگی کلاس‌ها…</string>
+    <string name="weekly_schedule_empty_no_subjects_title">ابتدا درس‌های خود را ثبت کنید</string>
+    <string name="weekly_schedule_empty_no_subjects_body">برای ثبت برنامه هفتگی کلاس‌ها لازم است حداقل یک درس فعال در بخش مدیریت دروس وجود داشته باشد.</string>
+    <string name="weekly_schedule_btn_go_to_subjects">رفتن به مدیریت دروس</string>
+    <string name="weekly_schedule_empty_day_title">برای این روز کلاسی ثبت نشده است</string>
+    <string name="weekly_schedule_empty_day_body">می‌توانید کلاس هفتگی یا جلسه جبرانی تاریخ‌دار برای این روز اضافه کنید.</string>
+    <string name="weekly_schedule_btn_add_for_day">افزودن کلاس</string>
+
+    <string name="weekly_schedule_badge_recurring">هفتگی</string>
+    <string name="weekly_schedule_badge_specific_date">جلسه تاریخ‌دار (%1$s)</string>
+    <string name="weekly_schedule_badge_conflict">دارای تداخل</string>
+    <string name="weekly_schedule_conflict_banner_title">تداخل زمانی در برنامه فعال</string>
+    <string name="weekly_schedule_conflict_banner_body">تداخل زمانی بین کلاس‌های فعال شناسایی شده است. لطفاً زمان کلاس‌های مشخص‌شده را بررسی و اصلاح کنید.</string>
+    <string name="weekly_schedule_teacher_label">دبیر: %1$s</string>
+    <string name="weekly_schedule_location_label">مکان: %1$s</string>
+    <string name="weekly_schedule_btn_edit">ویرایش</string>
+    <string name="weekly_schedule_btn_delete">حذف</string>
+    <string name="weekly_schedule_btn_dismiss">بستن</string>
+    <string name="weekly_schedule_btn_retry">تلاش مجدد</string>
+
+    <string name="session_editor_create_title">افزودن کلاس جدید</string>
+    <string name="session_editor_edit_title">ویرایش جلسه کلاس</string>
+    <string name="session_editor_label_subject">درس فعال</string>
+    <string name="session_editor_teacher_readonly_hint">نام دبیر از بخش «مدیریت دروس» خوانده می‌شود؛ برای ویرایش آن به مدیریت دروس مراجعه کنید.</string>
+    <string name="session_editor_label_mode">نوع تکرار کلاس</string>
+    <string name="session_editor_mode_recurring">تکرار هفتگی</string>
+    <string name="session_editor_mode_specific">تاریخ مشخص / جبرانی</string>
+    <string name="session_editor_label_weekday">روز هفته</string>
+    <string name="session_editor_label_specific_date">تاریخ شمسی کلاس (YYYY/MM/DD)</string>
+    <string name="session_editor_placeholder_specific_date">مثلاً: 1404/07/15</string>
+    <string name="session_editor_computed_weekday">روز هفته محاسبه‌شده: %1$s</string>
+    <string name="session_editor_label_start_time">ساعت شروع</string>
+    <string name="session_editor_label_end_time">ساعت پایان</string>
+    <string name="session_editor_time_decrease_cd">کاهش ۱۵ دقیقه</string>
+    <string name="session_editor_time_increase_cd">افزایش ۱۵ دقیقه</string>
+    <string name="session_editor_duration_hint">حداقل مدت مجاز هر کلاس در فرم ۱۵ دقیقه است (فرمت ۲۴ ساعته).</string>
+    <string name="session_editor_label_location">مکان یا شماره کلاس (اختیاری)</string>
+    <string name="session_editor_placeholder_location">مثلاً: کلاس ۲۰۴ یا آزمایشگاه شیمی</string>
+    <string name="session_editor_btn_save">ذخیره کلاس</string>
+    <string name="session_editor_btn_saving">در حال ذخیره‌سازی…</string>
+    <string name="session_editor_btn_cancel">انصراف</string>
+
+    <string name="session_delete_title">حذف جلسه کلاس</string>
+    <string name="session_delete_body">آیا از حذف جلسه «%1$s» (%2$s) مطمئن هستید؟</string>
+    <string name="session_delete_confirm">حذف جلسه</string>
+    <string name="session_delete_cancel">انصراف</string>
+
+    <string name="timetable_image_section_title">عکس برنامه هفتگی (مرجع آفلاین)</string>
+    <string name="timetable_image_section_subtitle">عکس برنامه کلاسی مدرسه به‌صورت خصوصی و آفلاین در حافظه داخلی اپلیکیشن نگهداری می‌شود.</string>
+    <string name="timetable_image_empty_body">هنوز عکسی برای برنامه هفتگی انتخاب نکرده‌اید. می‌توانید از گالری دستگاه بدون نیاز به دسترسی حافظه عکس انتخاب کنید.</string>
+    <string name="timetable_image_btn_pick">انتخاب عکس برنامه هفتگی</string>
+    <string name="timetable_image_btn_replace">جایگزینی عکس</string>
+    <string name="timetable_image_btn_remove">حذف عکس</string>
+    <string name="timetable_image_preview_cd">پیش‌نمایش عکس برنامه هفتگی ذخیره شده</string>
+    <string name="timetable_image_pending_preview_cd">پیش‌نمایش عکس انتخاب‌شده پیش از ذخیره</string>
+    <string name="timetable_image_decode_error_title">نمایش عکس با خطا مواجه شد</string>
+    <string name="timetable_image_decode_error_body">فایل عکس برنامه هفتگی قابل رمزگشایی نیست، اما بدون تأیید شما حذف نشده است. می‌توانید عکس جدیدی جایگزین یا فایل فعلی را حذف کنید.</string>
+    <string name="timetable_image_confirm_title">پیش‌نمایش و تأیید ذخیره عکس</string>
+    <string name="timetable_image_confirm_body">پس از تأیید، تصویر انتخاب‌شده اعتبارسنجی شده و به‌صورت خصوصی در حافظه داخلی هدفمند ذخیره می‌شود.</string>
+    <string name="timetable_image_confirm_save">تأیید و ذخیره عکس</string>
+    <string name="timetable_image_confirm_cancel">انصراف</string>
+    <string name="timetable_image_remove_title">حذف عکس برنامه هفتگی</string>
+    <string name="timetable_image_remove_body">آیا از حذف عکس ذخیره‌شده برنامه هفتگی از حافظه داخلی برنامه مطمئن هستید؟</string>
+    <string name="timetable_image_remove_confirm">حذف عکس</string>
 </resources>
