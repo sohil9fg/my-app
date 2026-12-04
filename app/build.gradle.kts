@@ -121,6 +121,14 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   ksp(libs.androidx.room.compiler)
 
+  // Hadafmand Local AI: On-device LiteRT-LM runtime & offline text-PDF extractor
+  // Exclude transitive androidx.lifecycle (2.10.0 runtime-only) from litert-api so it does not
+  // silently upgrade Compose runtime to 1.9.0 while compileClasspath stays on compose-bom 2024.09.00 (1.7.x).
+  implementation(libs.litertlm.android) {
+    exclude(group = "androidx.lifecycle")
+  }
+  implementation(libs.pdfbox.android)
+
   // Unit, Room & Robolectric UI/Navigation Testing
   testImplementation(platform(libs.androidx.compose.bom))
   testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -138,6 +146,7 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
 
+  debugImplementation(platform(libs.androidx.compose.bom))
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

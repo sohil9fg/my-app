@@ -1,0 +1,434 @@
+package com.hadafmand.app.core.localai.runtime
+
+import com.hadafmand.app.core.localai.LocalAiSafeLogger
+import com.hadafmand.app.core.localai.model.AcceleratorPreference
+import com.hadafmand.app.core.localai.model.InstalledModelRecord
+import com.hadafmand.app.core.localai.profiler.MeasuredPerformanceSnapshot
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.Closeable
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+enum class RuntimePhase(val labelFa: String) {
+    UNLOADED("بارگذاری‌نشده (آماده بارگذاری تنبل)"),
+    LOADING("در حال بارگذاری مدل در حافظه…"),
+    READY("مدل آماده پاسخ‌گویی است"),
+    GENERATING("در حال تولید پاسخ محلی…"),
+    CANCELLING("در حال توقف ایمن تولید پاسخ…"),
+    ERROR("خطا در بارگذاری یا اجرای مدل")
+}
+
+data class LocalRuntimeState(
+    val phase: RuntimePhase = RuntimePhase.UNLOADED,
+    val loadedModelId: String? = null,
+    val loadedModelNameFa: String? = null,
+    val loadedAcceleratorPreference: AcceleratorPreference? = null,
+    val loadedMaxNumTokens: Int? = null,
+    val textAccelerator: ActiveAccelerator? = null,
+    val visionAccelerator: ActiveAccelerator? = null,
+    val activeConversationId: String? = null,
+    val sessionNeedsRecreation: Boolean = false,
+    val lastErrorFa: String? = null
+) {
+    val isVisionReady: Boolean
+        get() = visionAccelerator != null
+}
+
+/**
+ * Thread-safe manager over [LocalInferenceBackend] enforcing:
+ * 1. Lazy model loading on first inference (never on app startup).
+ * 2. Dedicated single-thread background dispatcher for native JNI calls.
+ * 3. Mutual exclusion preventing duplicate concurrent model loads or overlapping generations.
+ * 4. Automatic engine reload whenever model ID, file path, accelerator preference, maxNumTokens,
+ *    or vision capability changes (P1-4).
+ * 5. Automatic native session recreation whenever conversation ID OR systemInstruction changes
+ *    (e.g. AI memory edited/disabled, P1-3) or after cancellation.
+ * 6. Strict **Cancel-Then-Recreate** lifecycle and ordered shutdown (`Conversation` -> `Engine`).
+ */
+class LocalModelRuntime(
+    private val backend: LocalInferenceBackend,
+    private val cacheDir: File,
+    private val onMeasuredPerformance: (MeasuredPerformanceSnapshot) -> Unit = {},
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val inferenceDispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "Hadafmand-LocalAI-Runtime").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+) : Closeable {
+
+    private val runtimeMutex = Mutex()
+    private val cancellationRequested = AtomicBoolean(false)
+    private val isGenerating = AtomicBoolean(false)
+
+    private val _state = MutableStateFlow(LocalRuntimeState())
+    val stateFlow: StateFlow<LocalRuntimeState> = _state.asStateFlow()
+
+    @Volatile
+    private var loadedModelId: String? = null
+
+    @Volatile
+    private var loadedModelFilePath: String? = null
+
+    @Volatile
+    private var loadedAcceleratorPreference: AcceleratorPreference? = null
+
+    @Volatile
+    private var loadedMaxNumTokens: Int? = null
+
+    @Volatile
+    private var loadedSupportsVision: Boolean? = null
+
+    @Volatile
+    private var activeConversationId: String? = null
+
+    @Volatile
+    private var activeSystemInstructionHash: String? = null
+
+    @Volatile
+    private var sessionNeedsRecreation: Boolean = true
+
+    @Volatile
+    private var lastLoadDurationMs: Long = 0L
+
+    /**
+     * Ensures the requested model is lazily initialized with the exact requested configuration.
+     * Reloads the engine cleanly when model identity, path, [acceleratorPreference], [maxNumTokens],
+     * or vision capability changes.
+     */
+    suspend fun ensureModelLoaded(
+        record: InstalledModelRecord,
+        modelFile: File,
+        acceleratorPreference: AcceleratorPreference,
+        maxNumTokens: Int = 4096
+    ): Result<RuntimeInitResult> = runtimeMutex.withLock {
+        withContext(inferenceDispatcher) {
+            val configMatchesLoaded = backend.isEngineInitialized &&
+                loadedModelId == record.modelId &&
+                loadedModelFilePath == modelFile.absolutePath &&
+                loadedAcceleratorPreference == acceleratorPreference &&
+                loadedMaxNumTokens == maxNumTokens &&
+                loadedSupportsVision == record.supportsVision
+
+            if (configMatchesLoaded) {
+                val existing = RuntimeInitResult(
+                    textAccelerator = _state.value.textAccelerator ?: ActiveAccelerator.CPU,
+                    visionAccelerator = _state.value.visionAccelerator,
+                    loadDurationMs = lastLoadDurationMs
+                )
+                return@withContext Result.success(existing)
+            }
+
+            val reloadingForConfigChange = backend.isEngineInitialized
+            if (reloadingForConfigChange) {
+                LocalAiSafeLogger.info(
+                    component = "LocalModelRuntime",
+                    event = "engine_reloading_for_config_change",
+                    metadata = mapOf(
+                        "modelId" to record.modelId,
+                        "pref" to acceleratorPreference.name,
+                        "maxTokens" to maxNumTokens
+                    )
+                )
+                backend.closeConversationSession()
+                backend.closeEngine()
+            }
+
+            _state.value = _state.value.copy(
+                phase = RuntimePhase.LOADING,
+                loadedModelNameFa = record.displayNameFa,
+                lastErrorFa = null
+            )
+
+            runCatching {
+                val initResult = backend.initializeEngine(
+                    RuntimeInitConfig(
+                        modelId = record.modelId,
+                        modelFile = modelFile,
+                        cacheDir = cacheDir,
+                        supportsVision = record.supportsVision,
+                        maxNumTokens = maxNumTokens,
+                        acceleratorPreference = acceleratorPreference
+                    )
+                )
+                loadedModelId = record.modelId
+                loadedModelFilePath = modelFile.absolutePath
+                loadedAcceleratorPreference = acceleratorPreference
+                loadedMaxNumTokens = maxNumTokens
+                loadedSupportsVision = record.supportsVision
+                activeConversationId = null
+                activeSystemInstructionHash = null
+                sessionNeedsRecreation = true
+                lastLoadDurationMs = initResult.loadDurationMs
+
+                _state.value = LocalRuntimeState(
+                    phase = RuntimePhase.READY,
+                    loadedModelId = record.modelId,
+                    loadedModelNameFa = record.displayNameFa,
+                    loadedAcceleratorPreference = acceleratorPreference,
+                    loadedMaxNumTokens = maxNumTokens,
+                    textAccelerator = initResult.textAccelerator,
+                    visionAccelerator = initResult.visionAccelerator,
+                    activeConversationId = null,
+                    sessionNeedsRecreation = true,
+                    lastErrorFa = null
+                )
+                initResult
+            }.onFailure { err ->
+                loadedModelId = null
+                loadedModelFilePath = null
+                loadedAcceleratorPreference = null
+                loadedMaxNumTokens = null
+                loadedSupportsVision = null
+                activeConversationId = null
+                activeSystemInstructionHash = null
+                sessionNeedsRecreation = true
+                LocalAiSafeLogger.error(
+                    component = "LocalModelRuntime",
+                    event = "engine_load_failed",
+                    throwable = err,
+                    metadata = mapOf("modelId" to record.modelId)
+                )
+                _state.value = LocalRuntimeState(
+                    phase = RuntimePhase.ERROR,
+                    loadedModelId = null,
+                    loadedModelNameFa = record.displayNameFa,
+                    lastErrorFa = err.message ?: "بارگذاری مدل در حافظه با خطا مواجه شد."
+                )
+            }
+        }
+    }
+
+    /**
+     * Streams a response token-by-token on the dedicated single-thread runtime dispatcher.
+     * Automatically recreates the native Conversation session if:
+     * - The conversation ID changed,
+     * - The systemInstruction changed (e.g., AI memory toggled/edited/deleted, P1-3),
+     * - A previous generation was cancelled (`sessionNeedsRecreation == true`),
+     * - The native session is no longer alive (`!backend.isSessionAlive`).
+     */
+    fun generateStream(
+        record: InstalledModelRecord,
+        modelFile: File,
+        acceleratorPreference: AcceleratorPreference,
+        sessionConfig: SessionCreateConfig,
+        prompt: InferencePrompt,
+        maxNumTokens: Int = 4096
+    ): Flow<String> = flow {
+        val loaded = ensureModelLoaded(
+            record = record,
+            modelFile = modelFile,
+            acceleratorPreference = acceleratorPreference,
+            maxNumTokens = maxNumTokens
+        )
+        loaded.getOrElse { err -> throw err }
+
+        runtimeMutex.withLock {
+            if (prompt.imageBytes != null && !backend.isVisionBackendReady) {
+                throw UnsupportedOperationException(
+                    "مدل فعال فعلی از تحلیل تصویر (Vision) پشتیبانی نمی‌کند."
+                )
+            }
+
+            cancellationRequested.set(false)
+            isGenerating.set(true)
+
+            val requestedInstructionHash = sha256Hex(sessionConfig.systemInstruction)
+            val mustRecreate = sessionNeedsRecreation ||
+                activeConversationId != sessionConfig.conversationId ||
+                activeSystemInstructionHash != requestedInstructionHash ||
+                !backend.isSessionAlive
+
+            if (mustRecreate) {
+                backend.closeConversationSession()
+                backend.createConversationSession(sessionConfig)
+                activeConversationId = sessionConfig.conversationId
+                activeSystemInstructionHash = requestedInstructionHash
+                sessionNeedsRecreation = false
+            }
+
+            _state.value = _state.value.copy(
+                phase = RuntimePhase.GENERATING,
+                activeConversationId = sessionConfig.conversationId,
+                sessionNeedsRecreation = false,
+                lastErrorFa = null
+            )
+
+            val genStartMs = clockMs()
+            var firstTokenMs: Long? = null
+            var emittedChars = 0
+
+            try {
+                backend.streamResponse(prompt).collect { chunk ->
+                    if (cancellationRequested.get()) {
+                        throw CancellationException("Generation cancelled by user")
+                    }
+                    if (chunk.isNotEmpty()) {
+                        if (firstTokenMs == null) {
+                            firstTokenMs = (clockMs() - genStartMs).coerceAtLeast(1L)
+                        }
+                        emittedChars += chunk.length
+                        emit(chunk)
+                    }
+                }
+                val totalMs = (clockMs() - genStartMs).coerceAtLeast(1L)
+                val approxTokens = (emittedChars / 4.0).coerceAtLeast(1.0)
+                val tps = approxTokens / (totalMs / 1000.0)
+                val heapUsedBytes = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory())
+                    .coerceAtLeast(0L)
+                val activeBackendLabel = _state.value.textAccelerator?.name ?: ActiveAccelerator.CPU.name
+
+                onMeasuredPerformance(
+                    MeasuredPerformanceSnapshot(
+                        modelId = record.modelId,
+                        backendUsed = activeBackendLabel,
+                        modelLoadTimeMs = lastLoadDurationMs,
+                        timeToFirstTokenMs = firstTokenMs,
+                        tokensPerSecond = tps,
+                        peakHeapDeltaBytes = heapUsedBytes,
+                        measuredAtUtcMillis = clockMs()
+                    )
+                )
+            } catch (ce: CancellationException) {
+                // Cancel-Then-Recreate: after cancellation, the native conversation is invalid.
+                backend.cancelActiveProcess()
+                backend.closeConversationSession()
+                activeSystemInstructionHash = null
+                sessionNeedsRecreation = true
+                LocalAiSafeLogger.info(
+                    component = "LocalModelRuntime",
+                    event = "generation_cancelled_session_invalidated",
+                    metadata = mapOf("conversationId" to sessionConfig.conversationId)
+                )
+                throw ce
+            } catch (t: Throwable) {
+                backend.closeConversationSession()
+                activeSystemInstructionHash = null
+                sessionNeedsRecreation = true
+                LocalAiSafeLogger.error(
+                    component = "LocalModelRuntime",
+                    event = "generation_failed",
+                    throwable = t,
+                    metadata = mapOf("modelId" to record.modelId)
+                )
+                _state.value = _state.value.copy(
+                    phase = RuntimePhase.ERROR,
+                    sessionNeedsRecreation = true,
+                    lastErrorFa = t.message ?: "خطا هنگام تولید پاسخ محلی."
+                )
+                throw t
+            } finally {
+                isGenerating.set(false)
+                val currentPhase = _state.value.phase
+                if (currentPhase == RuntimePhase.GENERATING || currentPhase == RuntimePhase.CANCELLING) {
+                    _state.value = _state.value.copy(
+                        phase = if (backend.isEngineInitialized) RuntimePhase.READY else RuntimePhase.UNLOADED,
+                        sessionNeedsRecreation = sessionNeedsRecreation
+                    )
+                }
+            }
+        }
+    }.flowOn(inferenceDispatcher)
+
+    /**
+     * Immediately interrupts active generation without blocking the UI thread.
+     * Triggers Cancel-Then-Recreate so the invalidated native session is closed and safely
+     * recreated from persisted history on the next user message.
+     */
+    fun cancelActiveGeneration() {
+        cancellationRequested.set(true)
+        sessionNeedsRecreation = true
+        if (isGenerating.get()) {
+            _state.value = _state.value.copy(
+                phase = RuntimePhase.CANCELLING,
+                sessionNeedsRecreation = true
+            )
+            backend.cancelActiveProcess()
+        }
+    }
+
+    /**
+     * Invalidates only the active conversation session (e.g., on conversation switch,
+     * history clear, or AI memory update/delete) while keeping the heavy Engine loaded.
+     */
+    suspend fun resetConversationSession() {
+        cancellationRequested.set(true)
+        if (isGenerating.get()) {
+            backend.cancelActiveProcess()
+        }
+        runtimeMutex.withLock {
+            withContext(inferenceDispatcher) {
+                backend.closeConversationSession()
+                activeConversationId = null
+                activeSystemInstructionHash = null
+                sessionNeedsRecreation = true
+                _state.value = _state.value.copy(
+                    activeConversationId = null,
+                    sessionNeedsRecreation = true,
+                    phase = if (backend.isEngineInitialized) RuntimePhase.READY else RuntimePhase.UNLOADED
+                )
+            }
+        }
+    }
+
+    /**
+     * Unloads both Conversation and Engine in strict order to reclaim native RAM.
+     */
+    suspend fun unloadModel(reason: String) {
+        cancellationRequested.set(true)
+        if (isGenerating.get()) {
+            backend.cancelActiveProcess()
+        }
+        runtimeMutex.withLock {
+            withContext(inferenceDispatcher) {
+                backend.closeConversationSession()
+                backend.closeEngine()
+                loadedModelId = null
+                loadedModelFilePath = null
+                loadedAcceleratorPreference = null
+                loadedMaxNumTokens = null
+                loadedSupportsVision = null
+                activeConversationId = null
+                activeSystemInstructionHash = null
+                sessionNeedsRecreation = true
+                _state.value = LocalRuntimeState(
+                    phase = RuntimePhase.UNLOADED,
+                    sessionNeedsRecreation = true
+                )
+                LocalAiSafeLogger.info(
+                    component = "LocalModelRuntime",
+                    event = "model_unloaded",
+                    metadata = mapOf("reason" to reason)
+                )
+            }
+        }
+    }
+
+    override fun close() {
+        cancellationRequested.set(true)
+        backend.cancelActiveProcess()
+        backend.closeConversationSession()
+        backend.closeEngine()
+        (inferenceDispatcher as? Closeable)?.let { runCatching { it.close() } }
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2) {
+            for (b in digest) {
+                append("%02x".format(b))
+            }
+        }
+    }
+}

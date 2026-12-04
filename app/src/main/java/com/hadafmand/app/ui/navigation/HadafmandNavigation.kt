@@ -56,6 +56,11 @@ import com.hadafmand.app.core.preferences.AppThemeMode
 import com.hadafmand.app.ui.assignments.AssignmentsViewModel
 import com.hadafmand.app.ui.calendar.CalendarViewModel
 import com.hadafmand.app.ui.home.HomeDashboardViewModel
+import com.hadafmand.app.ui.localai.LocalAiChatCallbacks
+import com.hadafmand.app.ui.localai.LocalAiChatViewModel
+import com.hadafmand.app.ui.localai.LocalAiModelsCallbacks
+import com.hadafmand.app.ui.localai.LocalAiModelsScreen
+import com.hadafmand.app.ui.localai.LocalAiModelsViewModel
 import com.hadafmand.app.ui.onboarding.OnboardingCallbacks
 import com.hadafmand.app.ui.onboarding.OnboardingGateStatus
 import com.hadafmand.app.ui.onboarding.OnboardingLoadingScreen
@@ -83,6 +88,7 @@ import com.hadafmand.app.ui.subjects.SubjectsUiState
 
 const val ROUTE_SUBJECTS: String = "subjects"
 const val ROUTE_WEEKLY_SCHEDULE: String = "weekly_schedule"
+const val ROUTE_LOCAL_AI_MODELS: String = "local_ai_models"
 private const val ARG_ORIGIN_TAB: String = "origin"
 private const val ROUTE_WEEKLY_SCHEDULE_PATTERN: String =
     "$ROUTE_WEEKLY_SCHEDULE?$ARG_ORIGIN_TAB={$ARG_ORIGIN_TAB}"
@@ -154,6 +160,8 @@ fun HadafmandRoot(
     assignmentsViewModelFactory: ViewModelProvider.Factory? = null,
     smartHubViewModelFactory: ViewModelProvider.Factory? = null,
     backupViewModelFactory: ViewModelProvider.Factory? = null,
+    localAiChatViewModelFactory: ViewModelProvider.Factory? = null,
+    localAiModelsViewModelFactory: ViewModelProvider.Factory? = null,
     navController: NavHostController = rememberNavController()
 ) {
     when (onboardingUiState.status) {
@@ -185,6 +193,8 @@ fun HadafmandRoot(
                 assignmentsViewModelFactory = assignmentsViewModelFactory,
                 smartHubViewModelFactory = smartHubViewModelFactory,
                 backupViewModelFactory = backupViewModelFactory,
+                localAiChatViewModelFactory = localAiChatViewModelFactory,
+                localAiModelsViewModelFactory = localAiModelsViewModelFactory,
                 navController = navController
             )
         }
@@ -205,6 +215,8 @@ fun HadafmandAppShell(
     assignmentsViewModelFactory: ViewModelProvider.Factory? = null,
     smartHubViewModelFactory: ViewModelProvider.Factory? = null,
     backupViewModelFactory: ViewModelProvider.Factory? = null,
+    localAiChatViewModelFactory: ViewModelProvider.Factory? = null,
+    localAiModelsViewModelFactory: ViewModelProvider.Factory? = null,
     navController: NavHostController = rememberNavController()
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -216,6 +228,7 @@ fun HadafmandAppShell(
     val isDestinationSelected: (HadafmandDestination) -> Boolean = { destination ->
         currentRoute == destination.route ||
             (destination == HadafmandDestination.PROFILE && currentRoute == ROUTE_SUBJECTS) ||
+            (destination == HadafmandDestination.SMART && currentRoute == ROUTE_LOCAL_AI_MODELS) ||
             (isOnWeeklySchedule && destination.route == weeklyScheduleOriginRoute)
     }
 
@@ -292,6 +305,8 @@ fun HadafmandAppShell(
                         assignmentsViewModelFactory = assignmentsViewModelFactory,
                         smartHubViewModelFactory = smartHubViewModelFactory,
                         backupViewModelFactory = backupViewModelFactory,
+                        localAiChatViewModelFactory = localAiChatViewModelFactory,
+                        localAiModelsViewModelFactory = localAiModelsViewModelFactory,
                         onNavigateToTab = navigateToDestination,
                         modifier = Modifier.padding(innerPadding)
                     )
@@ -361,6 +376,8 @@ fun HadafmandAppShell(
                         assignmentsViewModelFactory = assignmentsViewModelFactory,
                         smartHubViewModelFactory = smartHubViewModelFactory,
                         backupViewModelFactory = backupViewModelFactory,
+                        localAiChatViewModelFactory = localAiChatViewModelFactory,
+                        localAiModelsViewModelFactory = localAiModelsViewModelFactory,
                         onNavigateToTab = navigateToDestination
                     )
                 }
@@ -384,6 +401,8 @@ private fun HadafmandNavHost(
     assignmentsViewModelFactory: ViewModelProvider.Factory?,
     smartHubViewModelFactory: ViewModelProvider.Factory?,
     backupViewModelFactory: ViewModelProvider.Factory?,
+    localAiChatViewModelFactory: ViewModelProvider.Factory?,
+    localAiModelsViewModelFactory: ViewModelProvider.Factory?,
     onNavigateToTab: (HadafmandDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -516,7 +535,45 @@ private fun HadafmandNavHost(
                         onDismissMessages = vm::dismissMessages
                     )
                 }
-                SmartScreen(uiState = state, callbacks = cb)
+                val (localAiState, localAiCb) = if (localAiChatViewModelFactory != null) {
+                    val chatVm: LocalAiChatViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        factory = localAiChatViewModelFactory
+                    )
+                    val chatState by chatVm.uiState.collectAsStateWithLifecycle()
+                    val chatCb = remember(chatVm, context, navController) {
+                        LocalAiChatCallbacks(
+                            onSendMessage = chatVm::sendMessage,
+                            onStopGeneration = chatVm::stopGeneration,
+                            onRetryLastMessage = chatVm::retryLastMessage,
+                            onNewConversation = chatVm::startNewConversation,
+                            onSelectConversation = chatVm::selectConversation,
+                            onRenameConversation = chatVm::renameConversation,
+                            onDeleteConversation = chatVm::deleteConversation,
+                            onAttachDocumentUri = { uri -> chatVm.attachDocumentUri(context, uri) },
+                            onAttachVisionImageUri = { uri -> chatVm.attachVisionImageUri(context, uri) },
+                            onClearAttachmentDraft = chatVm::clearAttachmentDraft,
+                            onConfirmToolAction = chatVm::confirmPendingToolAction,
+                            onCancelToolAction = chatVm::cancelPendingToolAction,
+                            onUndoToolAction = chatVm::undoLastToolAction,
+                            onDismissNotices = chatVm::dismissNotices,
+                            onOpenModelManager = {
+                                navController.navigate(ROUTE_LOCAL_AI_MODELS) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        )
+                    }
+                    chatState to chatCb
+                } else {
+                    null to null
+                }
+                SmartScreen(
+                    uiState = state,
+                    callbacks = cb,
+                    localAiChatUiState = localAiState,
+                    localAiChatCallbacks = localAiCb
+                )
             } else {
                 SmartScreen()
             }
@@ -560,6 +617,15 @@ private fun HadafmandNavHost(
             } else {
                 null to null
             }
+            val openLocalAiModelsAction: (() -> Unit)? = if (localAiModelsViewModelFactory != null) {
+                {
+                    navController.navigate(ROUTE_LOCAL_AI_MODELS) {
+                        launchSingleTop = true
+                    }
+                }
+            } else {
+                null
+            }
             ProfileScreen(
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
@@ -568,6 +634,7 @@ private fun HadafmandNavHost(
                 activeSubjectsCount = subjectsUiState?.activeCount,
                 onOpenSubjects = openSubjectsAction,
                 onOpenWeeklySchedule = openWeeklyScheduleAction,
+                onOpenLocalAiModels = openLocalAiModelsAction,
                 backupUiState = backupState,
                 backupCallbacks = backupCb
             )
@@ -577,6 +644,41 @@ private fun HadafmandNavHost(
                 SubjectsScreen(
                     uiState = subjectsUiState,
                     callbacks = subjectsCallbacks,
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+        }
+        composable(ROUTE_LOCAL_AI_MODELS) { backStackEntry ->
+            if (localAiModelsViewModelFactory != null) {
+                val modelsVm: LocalAiModelsViewModel = viewModel(
+                    viewModelStoreOwner = backStackEntry,
+                    factory = localAiModelsViewModelFactory
+                )
+                val modelsState by modelsVm.uiState.collectAsStateWithLifecycle()
+                val modelsCb = remember(modelsVm, context) {
+                    LocalAiModelsCallbacks(
+                        onSetSelectionMode = modelsVm::setSelectionMode,
+                        onSetAccelerator = modelsVm::setAcceleratorPreference,
+                        onStartDownload = modelsVm::startDownload,
+                        onPauseDownload = modelsVm::pauseDownload,
+                        onCancelDownload = modelsVm::cancelDownload,
+                        onImportSafUri = { uri, spec -> modelsVm.importLocalModelUri(context, uri, spec) },
+                        onActivateModel = modelsVm::activateInstalledModel,
+                        onDeleteModel = modelsVm::deleteInstalledModel,
+                        onSetSaveHistory = modelsVm::setSaveConversationHistory,
+                        onClearAllHistory = modelsVm::clearAllConversationHistory,
+                        onSetAiMemoryEnabled = modelsVm::setAiMemoryEnabled,
+                        onAddMemoryFact = modelsVm::addMemoryFact,
+                        onDeleteMemoryFact = modelsVm::deleteMemoryFact,
+                        onClearAllAiMemory = modelsVm::clearAllAiMemory,
+                        onSetAttachmentPolicy = modelsVm::setAttachmentRetentionPolicy,
+                        onClearAllAttachments = modelsVm::clearAllAttachments,
+                        onDismissMessages = modelsVm::dismissMessages
+                    )
+                }
+                LocalAiModelsScreen(
+                    uiState = modelsState,
+                    callbacks = modelsCb,
                     onNavigateBack = { navController.popBackStack() }
                 )
             }

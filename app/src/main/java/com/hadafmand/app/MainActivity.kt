@@ -14,6 +14,8 @@ import com.hadafmand.app.core.preferences.AppThemeMode
 import com.hadafmand.app.ui.assignments.AssignmentsViewModel
 import com.hadafmand.app.ui.calendar.CalendarViewModel
 import com.hadafmand.app.ui.home.HomeDashboardViewModel
+import com.hadafmand.app.ui.localai.LocalAiChatViewModel
+import com.hadafmand.app.ui.localai.LocalAiModelsViewModel
 import com.hadafmand.app.ui.navigation.HadafmandRoot
 import com.hadafmand.app.ui.onboarding.OnboardingCallbacks
 import com.hadafmand.app.ui.onboarding.OnboardingViewModel
@@ -85,6 +87,23 @@ class MainActivity : ComponentActivity() {
             backupArchiveManager = container.backupArchiveManager,
             attachmentStorageManager = container.attachmentStorageManager,
             reminderScheduler = container.reminderScheduler
+        )
+        val localAiChatViewModelFactory = LocalAiChatViewModel.factory(
+            orchestrator = container.localAIOrchestrator,
+            modelManager = container.modelManager,
+            runtime = container.localModelRuntime,
+            conversationRepository = container.conversationRepository,
+            fileProcessor = container.localFileProcessor,
+            visionProcessor = container.visionProcessor
+        )
+        val localAiModelsViewModelFactory = LocalAiModelsViewModel.factory(
+            modelManager = container.modelManager,
+            preferencesRepository = container.localAiPreferencesRepository,
+            conversationRepository = container.conversationRepository,
+            memoryStore = container.conversationMemoryStore,
+            attachmentVault = container.localAiAttachmentVault,
+            orchestrator = container.localAIOrchestrator,
+            modelStorageManager = container.modelStorageManager
         )
 
         setContent {
@@ -188,7 +207,9 @@ class MainActivity : ComponentActivity() {
                     calendarViewModelFactory = calendarViewModelFactory,
                     assignmentsViewModelFactory = assignmentsViewModelFactory,
                     smartHubViewModelFactory = smartHubViewModelFactory,
-                    backupViewModelFactory = backupViewModelFactory
+                    backupViewModelFactory = backupViewModelFactory,
+                    localAiChatViewModelFactory = localAiChatViewModelFactory,
+                    localAiModelsViewModelFactory = localAiModelsViewModelFactory
                 )
             }
         }

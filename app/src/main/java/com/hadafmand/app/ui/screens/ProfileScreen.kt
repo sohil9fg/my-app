@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Remove
@@ -119,6 +120,7 @@ fun ProfileScreen(
     activeSubjectsCount: Int? = null,
     onOpenSubjects: (() -> Unit)? = null,
     onOpenWeeklySchedule: (() -> Unit)? = null,
+    onOpenLocalAiModels: (() -> Unit)? = null,
     backupUiState: BackupUiState? = null,
     backupCallbacks: BackupCallbacks? = null,
     modifier: Modifier = Modifier
@@ -253,6 +255,14 @@ fun ProfileScreen(
                 item(key = "profile_weekly_schedule_entry") {
                     ProfileWeeklyScheduleNavigationCard(
                         onOpenWeeklySchedule = onOpenWeeklySchedule
+                    )
+                }
+            }
+
+            if (onOpenLocalAiModels != null && profileUiState?.isEditing != true) {
+                item(key = "profile_local_ai_models_entry") {
+                    ProfileLocalAiModelsNavigationCard(
+                        onOpenLocalAiModels = onOpenLocalAiModels
                     )
                 }
             }
@@ -1496,6 +1506,72 @@ private fun ProfileWeeklyScheduleNavigationCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = stringResource(R.string.profile_weekly_schedule_open_cd),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileLocalAiModelsNavigationCard(
+    onOpenLocalAiModels: () -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("profile_local_ai_models_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClick = onOpenLocalAiModels
+                )
+                .padding(16.dp)
+                .testTag("profile_btn_local_ai_models"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Memory,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "مدیریت مدل‌های هوش مصنوعی محلی",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "بررسی توان دستگاه، دانلود امن یا ورود SAF مدل‌ها و کنترل حریم خصوصی",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "باز کردن مدیریت مدل‌های هوش مصنوعی محلی",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp)
             )

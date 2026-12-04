@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import com.hadafmand.app.R
 import com.hadafmand.app.core.storage.FindingConfidenceLevel
 import com.hadafmand.app.data.local.entity.PlanItemStatus
+import com.hadafmand.app.ui.localai.LocalAiChatCallbacks
+import com.hadafmand.app.ui.localai.LocalAiChatSection
+import com.hadafmand.app.ui.localai.LocalAiChatUiState
 import com.hadafmand.app.ui.smart.SmartAnalyticsSection
 import com.hadafmand.app.ui.smart.SmartAssistantSection
 import com.hadafmand.app.ui.smart.SmartHubSection
@@ -77,6 +80,8 @@ data class SmartHubCallbacks(
 fun SmartScreen(
     uiState: SmartHubUiState? = null,
     callbacks: SmartHubCallbacks? = null,
+    localAiChatUiState: LocalAiChatUiState? = null,
+    localAiChatCallbacks: LocalAiChatCallbacks? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -108,7 +113,7 @@ fun SmartScreen(
             }
 
             if (uiState != null && callbacks != null) {
-                // 4-Segment Smart Hub Selector
+                // 5-Segment Smart Hub Selector (preserving all existing sections + Hadafmand Local AI Chat)
                 item {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -119,6 +124,7 @@ fun SmartScreen(
                             Triple(SmartHubSection.PLANNER, "برنامه‌ریز", "smart_tab_planner"),
                             Triple(SmartHubSection.ANALYTICS, "گزارش و یادگیری", "smart_tab_analytics"),
                             Triple(SmartHubSection.ASSISTANT, "دستیار محلی", "smart_tab_assistant"),
+                            Triple(SmartHubSection.LOCAL_AI, "هوش مصنوعی محلی", "smart_tab_local_ai"),
                             Triple(SmartHubSection.RESEARCH, "پژوهش", "smart_tab_research")
                         )
                         tabs.forEach { (section, label, tag) ->
@@ -158,6 +164,22 @@ fun SmartScreen(
                         SmartHubSection.PLANNER -> SmartPlannerSection(uiState = uiState, callbacks = callbacks)
                         SmartHubSection.ANALYTICS -> SmartAnalyticsSection(uiState = uiState, callbacks = callbacks)
                         SmartHubSection.ASSISTANT -> SmartAssistantSection(uiState = uiState, callbacks = callbacks)
+                        SmartHubSection.LOCAL_AI -> {
+                            if (localAiChatUiState != null && localAiChatCallbacks != null) {
+                                LocalAiChatSection(
+                                    uiState = localAiChatUiState,
+                                    callbacks = localAiChatCallbacks
+                                )
+                            } else {
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "هوش مصنوعی محلی هدفمند آماده است.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        }
                         SmartHubSection.RESEARCH -> SmartResearchSection(uiState = uiState, callbacks = callbacks)
                     }
                 }

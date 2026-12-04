@@ -21,4 +21,18 @@ class HadafmandApplication : Application() {
         container.initializeProfileSyncRecoveryAsync()
         container.initializeBackgroundMaintenanceAsync()
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::container.isInitialized) {
+            container.handleTrimMemory(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::container.isInitialized) {
+            container.handleLowMemory()
+        }
+    }
 }

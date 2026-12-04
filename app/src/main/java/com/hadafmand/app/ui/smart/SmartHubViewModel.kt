@@ -40,6 +40,7 @@ enum class SmartHubSection {
     PLANNER,
     ANALYTICS,
     ASSISTANT,
+    LOCAL_AI,
     RESEARCH
 }
 

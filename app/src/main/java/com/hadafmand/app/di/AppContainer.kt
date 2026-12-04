@@ -8,6 +8,26 @@ import com.hadafmand.app.core.holidays.CalendarOverlayStore
 import com.hadafmand.app.core.holidays.HolidayPackLoadState
 import com.hadafmand.app.core.holidays.MonthlyCalendarCheckManager
 import com.hadafmand.app.core.holidays.OfficialHolidayPackManager
+import com.hadafmand.app.core.localai.files.LocalFileProcessor
+import com.hadafmand.app.core.localai.model.ModelDownloader
+import com.hadafmand.app.core.localai.model.ModelInstaller
+import com.hadafmand.app.core.localai.model.ModelManager
+import com.hadafmand.app.core.localai.model.ModelSelector
+import com.hadafmand.app.core.localai.model.ModelStorageManager
+import com.hadafmand.app.core.localai.model.ModelValidator
+import com.hadafmand.app.core.localai.preferences.LocalAiPreferencesRepository
+import com.hadafmand.app.core.localai.profiler.AndroidDeviceTelemetryProvider
+import com.hadafmand.app.core.localai.profiler.DeviceCapabilityProfiler
+import com.hadafmand.app.core.localai.runtime.LiteRtLmRuntimeAdapter
+import com.hadafmand.app.core.localai.runtime.LocalModelRuntime
+import com.hadafmand.app.core.localai.runtime.ModelLifecycleManager
+import com.hadafmand.app.core.localai.security.AndroidKeystoreCryptoProvider
+import com.hadafmand.app.core.localai.security.CryptoMigrationResult
+import com.hadafmand.app.core.localai.security.LocalAiCryptoProvider
+import com.hadafmand.app.core.localai.storage.ConversationMemoryStore
+import com.hadafmand.app.core.localai.storage.ConversationRepository
+import com.hadafmand.app.core.localai.storage.LocalAiAttachmentVault
+import com.hadafmand.app.core.localai.vision.VisionProcessor
 import com.hadafmand.app.core.preferences.StudyPreferencesRepository
 import com.hadafmand.app.core.preferences.ThemePreferencesRepository
 import com.hadafmand.app.core.storage.AttachmentStorageManager
@@ -24,6 +44,9 @@ import com.hadafmand.app.data.repository.StudyPlanRepository
 import com.hadafmand.app.domain.analytics.StudyAnalyticsEngine
 import com.hadafmand.app.domain.assignments.ManageAssignmentsAndExamsUseCase
 import com.hadafmand.app.domain.assistant.LocalAssistantUseCase
+import com.hadafmand.app.domain.localai.AuthorizedToolBridge
+import com.hadafmand.app.domain.localai.LocalAIOrchestrator
+import com.hadafmand.app.domain.localai.PromptContextBuilder
 import com.hadafmand.app.domain.calendar.ManageCalendarUseCase
 import com.hadafmand.app.domain.onboarding.CompleteOnboardingUseCase
 import com.hadafmand.app.domain.planner.ManageStudyPlanUseCase
@@ -325,6 +348,161 @@ class AppContainer(
             researchStore = researchStore,
             schoolClock = schoolClock
         )
+    }
+
+    // --- Hadafmand Local AI (100% lazy, zero startup model load, zero Room Schema v1 mutation) ---
+    @Volatile
+    private var localModelRuntimeInitialized = false
+
+    val localAiCryptoProvider: LocalAiCryptoProvider by lazy {
+        AndroidKeystoreCryptoProvider(applicationContext)
+    }
+
+    val localAiPreferencesRepository: LocalAiPreferencesRepository by lazy {
+        LocalAiPreferencesRepository(applicationContext)
+    }
+
+    val deviceCapabilityProfiler: DeviceCapabilityProfiler by lazy {
+        DeviceCapabilityProfiler(
+            telemetryProvider = AndroidDeviceTelemetryProvider(applicationContext)
+        )
+    }
+
+    val modelStorageManager: ModelStorageManager by lazy {
+        ModelStorageManager(
+            context = applicationContext,
+            cryptoProvider = localAiCryptoProvider
+        )
+    }
+
+    val modelValidator: ModelValidator by lazy {
+        ModelValidator()
+    }
+
+    val modelDownloader: ModelDownloader by lazy {
+        ModelDownloader(storageManager = modelStorageManager)
+    }
+
+    val modelInstaller: ModelInstaller by lazy {
+        ModelInstaller(
+            storageManager = modelStorageManager,
+            validator = modelValidator,
+            clockUtcMillis = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
+    val modelSelector: ModelSelector by lazy {
+        ModelSelector()
+    }
+
+    val localModelRuntime: LocalModelRuntime by lazy {
+        localModelRuntimeInitialized = true
+        LocalModelRuntime(
+            backend = LiteRtLmRuntimeAdapter(),
+            cacheDir = File(applicationContext.cacheDir, "litertlm_cache"),
+            onMeasuredPerformance = { snapshot ->
+                deviceCapabilityProfiler.recordMeasuredPerformance(snapshot)
+            }
+        )
+    }
+
+    val modelLifecycleManager: ModelLifecycleManager by lazy {
+        ModelLifecycleManager(
+            runtime = localModelRuntime,
+            scope = applicationScope
+        )
+    }
+
+    val modelManager: ModelManager by lazy {
+        ModelManager(
+            profiler = deviceCapabilityProfiler,
+            selector = modelSelector,
+            storageManager = modelStorageManager,
+            downloader = modelDownloader,
+            installer = modelInstaller,
+            preferencesRepository = localAiPreferencesRepository,
+            onBeforeUnloadModel = { modelId ->
+                if (localModelRuntimeInitialized) {
+                    modelLifecycleManager.unloadForModelSwitchOrDelete(modelId)
+                }
+            },
+            downloadScope = applicationScope
+        )
+    }
+
+    val localAiAttachmentVault: LocalAiAttachmentVault by lazy {
+        LocalAiAttachmentVault(
+            context = applicationContext,
+            cryptoProvider = localAiCryptoProvider
+        )
+    }
+
+    val conversationRepository: ConversationRepository by lazy {
+        ConversationRepository(
+            context = applicationContext,
+            cryptoProvider = localAiCryptoProvider,
+            attachmentVault = localAiAttachmentVault
+        )
+    }
+
+    val conversationMemoryStore: ConversationMemoryStore by lazy {
+        ConversationMemoryStore(
+            context = applicationContext,
+            cryptoProvider = localAiCryptoProvider
+        )
+    }
+
+    val localFileProcessor: LocalFileProcessor by lazy {
+        LocalFileProcessor(context = applicationContext)
+    }
+
+    val visionProcessor: VisionProcessor by lazy {
+        VisionProcessor()
+    }
+
+    val authorizedToolBridge: AuthorizedToolBridge by lazy {
+        AuthorizedToolBridge(localAssistantUseCase = localAssistantUseCase)
+    }
+
+    val localAIOrchestrator: LocalAIOrchestrator by lazy {
+        LocalAIOrchestrator(
+            modelManager = modelManager,
+            runtime = localModelRuntime,
+            conversationRepository = conversationRepository,
+            memoryStore = conversationMemoryStore,
+            attachmentVault = localAiAttachmentVault,
+            preferencesRepository = localAiPreferencesRepository,
+            promptBuilder = PromptContextBuilder(),
+            toolBridge = authorizedToolBridge,
+            clockUtcMillis = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
+    fun handleTrimMemory(level: Int) {
+        if (localModelRuntimeInitialized) {
+            modelLifecycleManager.onTrimMemory(level)
+        }
+    }
+
+    fun handleLowMemory() {
+        if (localModelRuntimeInitialized) {
+            modelLifecycleManager.onLowMemory()
+        }
+    }
+
+    /**
+     * Explicit, non-destructive migration helper for pre-Phase-3 Local AI encrypted files that may
+     * have been encrypted with a legacy fallback `.key` file. Leaves data untouched if Keystore is
+     * unavailable or any file fails verification.
+     */
+    fun migrateLegacyLocalAiEncryptionIfPresent(): CryptoMigrationResult? {
+        val provider = localAiCryptoProvider as? AndroidKeystoreCryptoProvider ?: return null
+        if (!provider.hasLegacyFallbackKey()) return null
+        val targets = modelStorageManager.migrationTargets() +
+            conversationRepository.migrationTargets() +
+            conversationMemoryStore.migrationTargets() +
+            localAiAttachmentVault.migrationTargets()
+        return provider.migrateLegacyEncryptedFiles(targets)
     }
 
     private val holidayPackInitLock = Any()
