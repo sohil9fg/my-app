@@ -1,5 +1,7 @@
 package com.hadafmand.app.core.localai.runtime
 
+import android.os.Debug
+import android.os.SystemClock
 import com.hadafmand.app.core.localai.LocalAiSafeLogger
 import com.hadafmand.app.core.localai.model.AcceleratorPreference
 import com.hadafmand.app.core.localai.model.InstalledModelRecord
@@ -47,25 +49,40 @@ data class LocalRuntimeState(
         get() = visionAccelerator != null
 }
 
+data class RuntimeMemorySample(
+    val jvmHeapUsedBytes: Long,
+    val nativeHeapBytes: Long?,
+    val processPssBytes: Long?
+)
+
+fun interface RuntimeMemorySampler {
+    fun sample(): RuntimeMemorySample
+}
+
 /**
  * Thread-safe manager over [LocalInferenceBackend] enforcing:
  * 1. Lazy model loading on first inference (never on app startup).
  * 2. Dedicated single-thread background dispatcher for native JNI calls.
  * 3. Mutual exclusion preventing duplicate concurrent model loads or overlapping generations.
  * 4. Automatic engine reload whenever model ID, file path, accelerator preference, maxNumTokens,
- *    or vision capability changes (P1-4).
+ *    maxNumImages, or vision capability changes (P1-4, P2-6).
  * 5. Automatic native session recreation whenever conversation ID OR systemInstruction changes
- *    (e.g. AI memory edited/disabled, P1-3) or after cancellation.
+ *    (e.g. AI memory edited/disabled, P1-3), after cancellation, or when multi-image count in the
+ *    active session reaches `maxNumImages` (P2-6).
  * 6. Strict **Cancel-Then-Recreate** lifecycle and ordered shutdown (`Conversation` -> `Engine`).
+ * 7. Monotonic elapsed-time telemetry + native heap / PSS memory sampling (P2-6).
  */
 class LocalModelRuntime(
     private val backend: LocalInferenceBackend,
     private val cacheDir: File,
     private val onMeasuredPerformance: (MeasuredPerformanceSnapshot) -> Unit = {},
-    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val clockMs: () -> Long = ::defaultMonotonicClockMs,
     private val inferenceDispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "Hadafmand-LocalAI-Runtime").apply { isDaemon = true }
-    }.asCoroutineDispatcher()
+    }.asCoroutineDispatcher(),
+    private val wallClockUtcMs: () -> Long = { System.currentTimeMillis() },
+    private val memorySampler: RuntimeMemorySampler = defaultMemorySampler(),
+    private val maxNumImagesPerSession: Int = RuntimeInitConfig.DEFAULT_MAX_NUM_IMAGES
 ) : Closeable {
 
     private val runtimeMutex = Mutex()
@@ -88,6 +105,9 @@ class LocalModelRuntime(
     private var loadedMaxNumTokens: Int? = null
 
     @Volatile
+    private var loadedMaxNumImages: Int? = null
+
+    @Volatile
     private var loadedSupportsVision: Boolean? = null
 
     @Volatile
@@ -98,6 +118,9 @@ class LocalModelRuntime(
 
     @Volatile
     private var sessionNeedsRecreation: Boolean = true
+
+    @Volatile
+    private var imagesSentInActiveSession: Int = 0
 
     @Volatile
     private var lastLoadDurationMs: Long = 0L
@@ -111,14 +134,17 @@ class LocalModelRuntime(
         record: InstalledModelRecord,
         modelFile: File,
         acceleratorPreference: AcceleratorPreference,
-        maxNumTokens: Int = 4096
+        maxNumTokens: Int = 4096,
+        maxNumImages: Int = maxNumImagesPerSession
     ): Result<RuntimeInitResult> = runtimeMutex.withLock {
         withContext(inferenceDispatcher) {
+            val effectiveMaxImages = maxNumImages.coerceAtLeast(1)
             val configMatchesLoaded = backend.isEngineInitialized &&
                 loadedModelId == record.modelId &&
                 loadedModelFilePath == modelFile.absolutePath &&
                 loadedAcceleratorPreference == acceleratorPreference &&
                 loadedMaxNumTokens == maxNumTokens &&
+                loadedMaxNumImages == effectiveMaxImages &&
                 loadedSupportsVision == record.supportsVision
 
             if (configMatchesLoaded) {
@@ -138,7 +164,8 @@ class LocalModelRuntime(
                     metadata = mapOf(
                         "modelId" to record.modelId,
                         "pref" to acceleratorPreference.name,
-                        "maxTokens" to maxNumTokens
+                        "maxTokens" to maxNumTokens,
+                        "maxImages" to effectiveMaxImages
                     )
                 )
                 backend.closeConversationSession()
@@ -159,16 +186,19 @@ class LocalModelRuntime(
                         cacheDir = cacheDir,
                         supportsVision = record.supportsVision,
                         maxNumTokens = maxNumTokens,
-                        acceleratorPreference = acceleratorPreference
+                        acceleratorPreference = acceleratorPreference,
+                        maxNumImages = effectiveMaxImages
                     )
                 )
                 loadedModelId = record.modelId
                 loadedModelFilePath = modelFile.absolutePath
                 loadedAcceleratorPreference = acceleratorPreference
                 loadedMaxNumTokens = maxNumTokens
+                loadedMaxNumImages = effectiveMaxImages
                 loadedSupportsVision = record.supportsVision
                 activeConversationId = null
                 activeSystemInstructionHash = null
+                imagesSentInActiveSession = 0
                 sessionNeedsRecreation = true
                 lastLoadDurationMs = initResult.loadDurationMs
 
@@ -190,9 +220,11 @@ class LocalModelRuntime(
                 loadedModelFilePath = null
                 loadedAcceleratorPreference = null
                 loadedMaxNumTokens = null
+                loadedMaxNumImages = null
                 loadedSupportsVision = null
                 activeConversationId = null
                 activeSystemInstructionHash = null
+                imagesSentInActiveSession = 0
                 sessionNeedsRecreation = true
                 LocalAiSafeLogger.error(
                     component = "LocalModelRuntime",
@@ -244,10 +276,13 @@ class LocalModelRuntime(
             cancellationRequested.set(false)
             isGenerating.set(true)
 
+            val effectiveMaxImages = (loadedMaxNumImages ?: maxNumImagesPerSession).coerceAtLeast(1)
+            val exceedsSessionImageBudget = prompt.imageBytes != null && imagesSentInActiveSession >= effectiveMaxImages
             val requestedInstructionHash = sha256Hex(sessionConfig.systemInstruction)
             val mustRecreate = sessionNeedsRecreation ||
                 activeConversationId != sessionConfig.conversationId ||
                 activeSystemInstructionHash != requestedInstructionHash ||
+                exceedsSessionImageBudget ||
                 !backend.isSessionAlive
 
             if (mustRecreate) {
@@ -255,7 +290,12 @@ class LocalModelRuntime(
                 backend.createConversationSession(sessionConfig)
                 activeConversationId = sessionConfig.conversationId
                 activeSystemInstructionHash = requestedInstructionHash
+                imagesSentInActiveSession = 0
                 sessionNeedsRecreation = false
+            }
+
+            if (prompt.imageBytes != null) {
+                imagesSentInActiveSession++
             }
 
             _state.value = _state.value.copy(
@@ -283,10 +323,11 @@ class LocalModelRuntime(
                     }
                 }
                 val totalMs = (clockMs() - genStartMs).coerceAtLeast(1L)
+                val durationSec = totalMs / 1000.0
+                val measuredCharsPerSecond = emittedChars / durationSec
                 val approxTokens = (emittedChars / 4.0).coerceAtLeast(1.0)
-                val tps = approxTokens / (totalMs / 1000.0)
-                val heapUsedBytes = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory())
-                    .coerceAtLeast(0L)
+                val estimatedTps = approxTokens / durationSec
+                val memSample = memorySampler.sample()
                 val activeBackendLabel = _state.value.textAccelerator?.name ?: ActiveAccelerator.CPU.name
 
                 onMeasuredPerformance(
@@ -295,9 +336,16 @@ class LocalModelRuntime(
                         backendUsed = activeBackendLabel,
                         modelLoadTimeMs = lastLoadDurationMs,
                         timeToFirstTokenMs = firstTokenMs,
-                        tokensPerSecond = tps,
-                        peakHeapDeltaBytes = heapUsedBytes,
-                        measuredAtUtcMillis = clockMs()
+                        tokensPerSecond = estimatedTps,
+                        peakHeapDeltaBytes = memSample.jvmHeapUsedBytes,
+                        measuredAtUtcMillis = wallClockUtcMs(),
+                        totalGenerationDurationMs = totalMs,
+                        emittedCharacters = emittedChars,
+                        measuredCharsPerSecond = measuredCharsPerSecond,
+                        estimatedTokensPerSecond = estimatedTps,
+                        isTokenSpeedEstimated = true,
+                        nativeHeapBytes = memSample.nativeHeapBytes,
+                        processPssBytes = memSample.processPssBytes
                     )
                 )
             } catch (ce: CancellationException) {
@@ -305,6 +353,7 @@ class LocalModelRuntime(
                 backend.cancelActiveProcess()
                 backend.closeConversationSession()
                 activeSystemInstructionHash = null
+                imagesSentInActiveSession = 0
                 sessionNeedsRecreation = true
                 LocalAiSafeLogger.info(
                     component = "LocalModelRuntime",
@@ -315,6 +364,7 @@ class LocalModelRuntime(
             } catch (t: Throwable) {
                 backend.closeConversationSession()
                 activeSystemInstructionHash = null
+                imagesSentInActiveSession = 0
                 sessionNeedsRecreation = true
                 LocalAiSafeLogger.error(
                     component = "LocalModelRuntime",
@@ -372,6 +422,7 @@ class LocalModelRuntime(
                 backend.closeConversationSession()
                 activeConversationId = null
                 activeSystemInstructionHash = null
+                imagesSentInActiveSession = 0
                 sessionNeedsRecreation = true
                 _state.value = _state.value.copy(
                     activeConversationId = null,
@@ -398,9 +449,11 @@ class LocalModelRuntime(
                 loadedModelFilePath = null
                 loadedAcceleratorPreference = null
                 loadedMaxNumTokens = null
+                loadedMaxNumImages = null
                 loadedSupportsVision = null
                 activeConversationId = null
                 activeSystemInstructionHash = null
+                imagesSentInActiveSession = 0
                 sessionNeedsRecreation = true
                 _state.value = LocalRuntimeState(
                     phase = RuntimePhase.UNLOADED,
@@ -429,6 +482,31 @@ class LocalModelRuntime(
             for (b in digest) {
                 append("%02x".format(b))
             }
+        }
+    }
+
+    companion object {
+        internal fun defaultMonotonicClockMs(): Long {
+            return runCatching { SystemClock.elapsedRealtime() }
+                .getOrElse { System.nanoTime() / 1_000_000L }
+        }
+
+        internal fun defaultMemorySampler(): RuntimeMemorySampler = RuntimeMemorySampler {
+            val jvmHeap = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory())
+                .coerceAtLeast(0L)
+            val nativeHeap = runCatching {
+                Debug.getNativeHeapAllocatedSize().takeIf { it > 0L }
+            }.getOrNull()
+            val processPss = runCatching {
+                val memInfo = Debug.MemoryInfo()
+                Debug.getMemoryInfo(memInfo)
+                memInfo.totalPss.takeIf { it > 0 }?.toLong()?.times(1024L)
+            }.getOrNull()
+            RuntimeMemorySample(
+                jvmHeapUsedBytes = jvmHeap,
+                nativeHeapBytes = nativeHeap,
+                processPssBytes = processPss
+            )
         }
     }
 }

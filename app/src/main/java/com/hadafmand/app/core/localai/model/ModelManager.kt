@@ -178,9 +178,17 @@ class ModelManager(
                 return ModelInstallResult.Failure("INCOMPATIBLE_DEVICE", reason)
             }
 
-            val stagedResult = downloader.downloadToStaging(spec)
+            val requireUnmeteredNetwork = preferencesRepository.currentPreferences().wifiOnlyDownloads
+            val stagedResult = downloader.downloadToStaging(
+                spec = spec,
+                requireUnmeteredNetwork = requireUnmeteredNetwork
+            )
             val stagedFile = stagedResult.getOrElse { err ->
-                val code = if (err is ModelDownloader.PausedDownloadException) "DOWNLOAD_PAUSED" else "DOWNLOAD_FAILED"
+                val code = when (err) {
+                    is ModelDownloader.PausedDownloadException -> "DOWNLOAD_PAUSED"
+                    is ModelDownloader.WifiOnlyRequiredException -> "WIFI_ONLY_REQUIRED"
+                    else -> "DOWNLOAD_FAILED"
+                }
                 return ModelInstallResult.Failure(code, err.message ?: "خطا در دریافت فایل مدل.")
             }
 

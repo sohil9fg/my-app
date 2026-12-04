@@ -9,6 +9,7 @@ import com.hadafmand.app.core.holidays.HolidayPackLoadState
 import com.hadafmand.app.core.holidays.MonthlyCalendarCheckManager
 import com.hadafmand.app.core.holidays.OfficialHolidayPackManager
 import com.hadafmand.app.core.localai.files.LocalFileProcessor
+import com.hadafmand.app.core.localai.model.AndroidDownloadNetworkPolicy
 import com.hadafmand.app.core.localai.model.ModelDownloader
 import com.hadafmand.app.core.localai.model.ModelInstaller
 import com.hadafmand.app.core.localai.model.ModelManager
@@ -380,7 +381,10 @@ class AppContainer(
     }
 
     val modelDownloader: ModelDownloader by lazy {
-        ModelDownloader(storageManager = modelStorageManager)
+        ModelDownloader(
+            storageManager = modelStorageManager,
+            networkPolicy = AndroidDownloadNetworkPolicy(applicationContext)
+        )
     }
 
     val modelInstaller: ModelInstaller by lazy {
@@ -487,6 +491,18 @@ class AppContainer(
     fun handleLowMemory() {
         if (localModelRuntimeInitialized) {
             modelLifecycleManager.onLowMemory()
+        }
+    }
+
+    fun handleAppBackgrounded() {
+        if (localModelRuntimeInitialized) {
+            modelLifecycleManager.onAppBackgrounded()
+        }
+    }
+
+    fun handleAppForegrounded() {
+        if (localModelRuntimeInitialized) {
+            modelLifecycleManager.onAppForegrounded()
         }
     }
 

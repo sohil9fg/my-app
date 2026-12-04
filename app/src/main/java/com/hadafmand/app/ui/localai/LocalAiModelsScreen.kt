@@ -71,6 +71,7 @@ import java.util.Locale
 data class LocalAiModelsCallbacks(
     val onSetSelectionMode: (ModelSelectionMode) -> Unit,
     val onSetAccelerator: (AcceleratorPreference) -> Unit,
+    val onSetWifiOnlyDownloads: (Boolean) -> Unit = {},
     val onStartDownload: (ModelSpec) -> Unit,
     val onPauseDownload: (String) -> Unit,
     val onCancelDownload: (String) -> Unit,
@@ -255,15 +256,36 @@ fun LocalAiModelsScreen(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 val measured = report.measuredPerformance
-                                Text(
-                                    text = if (measured != null) {
-                                        "• کارایی اندازه‌گیری‌شده روی همین گوشی: زمان بارگذاری ${measured.modelLoadTimeMs}ms • سرعت ~${String.format(Locale.US, "%.1f", measured.tokensPerSecond ?: 0.0)} توکن/ثانیه"
-                                    } else {
-                                        "• کارایی واقعی اجرا: پس از اولین پاسخ مدل روی همین گوشی ثبت می‌شود."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                if (measured != null) {
+                                    val ttftPart = measured.timeToFirstTokenMs?.let { " • اولین نشانه: ${it}ms" }.orEmpty()
+                                    val cpsPart = measured.measuredCharsPerSecond?.let {
+                                        " • سرعت اندازه‌گیری‌شده: ${String.format(Locale.US, "%.1f", it)} کاراکتر/ثانیه"
+                                    }.orEmpty()
+                                    val memPart = when {
+                                        measured.processPssBytes != null -> " • حافظه کل فرآیند (PSS): ${formatGb(measured.processPssBytes)}"
+                                        measured.nativeHeapBytes != null -> " • حافظه بومی (Native): ${formatGb(measured.nativeHeapBytes)}"
+                                        else -> ""
+                                    }
+                                    Text(
+                                        text = "• کارایی اندازه‌گیری‌شده روی همین گوشی: زمان بارگذاری ${measured.modelLoadTimeMs}ms$ttftPart$cpsPart$memPart",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    val estTps = measured.estimatedTokensPerSecond ?: measured.tokensPerSecond
+                                    if (estTps != null) {
+                                        Text(
+                                            text = "• سرعت تخمینی توکن (تقریبی از تعداد کاراکتر): ~${String.format(Locale.US, "%.1f", estTps)} توکن/ثانیه",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "• کارایی واقعی اجرا: پس از اولین پاسخ مدل روی همین گوشی ثبت می‌شود.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 report.disclaimersFa.take(2).forEach { note ->
                                     Text(
                                         text = "ⓘ $note",
@@ -315,6 +337,29 @@ fun LocalAiModelsScreen(
                                             label = { Text(pref.labelFa) }
                                         )
                                     }
+                                }
+                                HorizontalDivider()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "دانلود مدل فقط با Wi-Fi (شبکه نامحدود)",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "در صورت فعال بودن، دانلود مدل‌های حجیم روی اینترنت همراه متوقف می‌شود.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = modelState.preferences.wifiOnlyDownloads,
+                                        onCheckedChange = callbacks.onSetWifiOnlyDownloads,
+                                        modifier = Modifier.testTag("local_ai_toggle_wifi_only")
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = {

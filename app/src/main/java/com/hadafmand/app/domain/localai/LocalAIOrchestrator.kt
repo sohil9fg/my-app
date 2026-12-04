@@ -2,6 +2,8 @@ package com.hadafmand.app.domain.localai
 
 import com.hadafmand.app.core.localai.LocalAiSafeLogger
 import com.hadafmand.app.core.localai.files.ExtractedLocalFile
+import com.hadafmand.app.core.localai.files.LocalFileProcessor
+import com.hadafmand.app.core.localai.files.SupportedLocalFileType
 import com.hadafmand.app.core.localai.model.InstalledModelRecord
 import com.hadafmand.app.core.localai.model.ModelManager
 import com.hadafmand.app.core.localai.preferences.AttachmentRetentionPolicy
@@ -25,10 +27,14 @@ import com.hadafmand.app.domain.assistant.AssistantResponse
 import com.hadafmand.app.domain.assistant.PendingAssistantAction
 import com.hadafmand.app.domain.assistant.ValidatedUndoResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class PendingAttachmentDraft(
     val extractedFile: ExtractedLocalFile? = null,
@@ -71,6 +77,15 @@ class LocalAIOrchestrator(
 ) {
     private val _sessionState = MutableStateFlow(LocalAiChatSessionState())
     val sessionStateFlow: StateFlow<LocalAiChatSessionState> = _sessionState.asStateFlow()
+
+    private val userStopRequested = AtomicBoolean(false)
+
+    /**
+     * In-memory-only retry buffer for the most recent failed/cancelled attachment draft of a
+     * conversation. Cleared immediately on successful completion, conversation deletion, or
+     * history clear — never persisted to disk (preserves DELETE_AFTER_SEND privacy).
+     */
+    private val failedTurnRetryDrafts = ConcurrentHashMap<String, PendingAttachmentDraft>()
 
     suspend fun initializeSession() {
         modelManager.initialize()
@@ -129,6 +144,7 @@ class LocalAIOrchestrator(
     }
 
     suspend fun deleteConversation(conversationId: String): ConversationDeletionReport {
+        failedTurnRetryDrafts.remove(conversationId)
         val prefs = preferencesRepository.currentPreferences()
         val report = conversationRepository.deleteConversation(
             conversationId = conversationId,
@@ -154,6 +170,8 @@ class LocalAIOrchestrator(
      * 3. Clears active in-memory conversation state and initializes a fresh empty session.
      */
     suspend fun clearAllConversationHistory(): Int {
+        failedTurnRetryDrafts.clear()
+        userStopRequested.set(true)
         runtime.cancelActiveGeneration()
         runtime.resetConversationSession()
         val prefs = preferencesRepository.currentPreferences()
@@ -241,6 +259,7 @@ class LocalAIOrchestrator(
     }
 
     fun stopActiveGeneration() {
+        userStopRequested.set(true)
         runtime.cancelActiveGeneration()
     }
 
@@ -255,6 +274,7 @@ class LocalAIOrchestrator(
         if (_sessionState.value.isGenerating) return
         val trimmedText = rawUserText.trim()
         if (trimmedText.isBlank() && draft.isEmpty) return
+        userStopRequested.set(false)
 
         val prefs = preferencesRepository.currentPreferences()
         val currentConv = _sessionState.value.activeConversation ?: startNewConversation()
@@ -308,6 +328,8 @@ class LocalAIOrchestrator(
         }
 
         // 4. Persist attachments per Setting C (AttachmentRetentionPolicy)
+        // P3-2: When DELETE_AFTER_SEND is active, omit BOTH vaultRelativePath AND extractedPreview
+        // so zero document content or preview snippets remain in conversation JSON on disk.
         val attachmentRefs = mutableListOf<AiAttachmentRef>()
         val keepInVault = prefs.attachmentRetentionPolicy != AttachmentRetentionPolicy.DELETE_AFTER_SEND
 
@@ -325,7 +347,7 @@ class LocalAIOrchestrator(
                 mimeType = doc.mimeType,
                 sizeBytes = doc.originalSizeBytes,
                 vaultRelativePath = vaultPath,
-                extractedPreview = doc.previewSnippet,
+                extractedPreview = if (keepInVault) doc.previewSnippet else null,
                 wasTruncated = doc.wasTruncated
             )
         }
@@ -344,7 +366,7 @@ class LocalAIOrchestrator(
                 mimeType = img.mimeType,
                 sizeBytes = img.originalSizeBytes,
                 vaultRelativePath = vaultPath,
-                extractedPreview = "${img.widthPx}×${img.heightPx}"
+                extractedPreview = if (keepInVault) "${img.widthPx}×${img.heightPx}" else null
             )
         }
 
@@ -413,6 +435,7 @@ class LocalAIOrchestrator(
             val finalText = accumulated.toString().trim().ifBlank {
                 "پاسخی از مدل محلی تولید نشد؛ لطفاً پرسش را دقیق‌تر بیان کنید."
             }
+            failedTurnRetryDrafts.remove(updatedWithUser.id)
             appendAssistantMessageTo(
                 conversation = updatedWithUser,
                 text = finalText,
@@ -421,21 +444,37 @@ class LocalAIOrchestrator(
                 persist = prefs.saveConversationHistory
             )
         } catch (ce: CancellationException) {
+            val stoppedByUser = userStopRequested.getAndSet(false)
+            if (!draft.isEmpty) {
+                failedTurnRetryDrafts[updatedWithUser.id] = draft
+            }
             val partial = accumulated.toString().trim()
             val cancelledText = if (partial.isNotBlank()) {
                 "$partial\n\n[تولید پاسخ متوقف شد]"
-            } else {
+            } else if (stoppedByUser) {
                 "تولید پاسخ توسط شما متوقف شد."
+            } else {
+                "تولید پاسخ به دلیل تغییر چرخه حیات متوقف شد."
             }
-            appendAssistantMessageTo(
-                conversation = updatedWithUser,
-                text = cancelledText,
-                status = AiMessageStatus.CANCELLED,
-                modelId = activeRecord.modelId,
-                persist = prefs.saveConversationHistory
-            )
+            // P2-4: Persist cancelled turn state inside NonCancellable so encrypted storage stays consistent.
+            withContext(NonCancellable) {
+                appendAssistantMessageTo(
+                    conversation = updatedWithUser,
+                    text = cancelledText,
+                    status = AiMessageStatus.CANCELLED,
+                    modelId = activeRecord.modelId,
+                    persist = prefs.saveConversationHistory
+                )
+            }
+            // P2-4: Preserve structured concurrency — only swallow user-initiated stop; rethrow external cancellation.
+            if (!stoppedByUser) {
+                throw ce
+            }
         } catch (t: Throwable) {
             LocalAiSafeLogger.error("LocalAIOrchestrator", "send_message_failed", t)
+            if (!draft.isEmpty) {
+                failedTurnRetryDrafts[updatedWithUser.id] = draft
+            }
             val errMsg = t.message ?: "خطا در اجرای مدل محلی."
             appendAssistantMessageTo(
                 conversation = updatedWithUser,
@@ -446,6 +485,7 @@ class LocalAIOrchestrator(
                 errorDetailFa = errMsg
             )
         } finally {
+            userStopRequested.set(false)
             _sessionState.value = _sessionState.value.copy(
                 isGenerating = false,
                 streamingAssistantText = ""
@@ -453,9 +493,22 @@ class LocalAIOrchestrator(
         }
     }
 
+    /**
+     * Retries the most recent user message while preserving any attached document or vision image (P3-3).
+     * Reconstructs the attachment draft from the in-memory failed-turn buffer or from the encrypted
+     * attachment vault, and cleans up replaced vault blobs to avoid orphans.
+     */
     suspend fun retryLastUserMessage() {
         val conv = _sessionState.value.activeConversation ?: return
         val lastUser = conv.messages.lastOrNull { it.role == AiMessageRole.USER } ?: return
+
+        val retryDraft = reconstructRetryDraft(conv.id, lastUser.attachments)
+
+        // Remove replaced vault blobs from the failed/cancelled attempt so retries do not leak files.
+        lastUser.attachments.mapNotNull { it.vaultRelativePath }.forEach { oldVaultPath ->
+            runCatching { attachmentVault.deleteAttachment(oldVaultPath) }
+        }
+
         // Remove trailing failed/cancelled assistant message before retrying
         val trimmedMessages = if (conv.messages.lastOrNull()?.role == AiMessageRole.ASSISTANT) {
             conv.messages.dropLast(1)
@@ -468,7 +521,69 @@ class LocalAIOrchestrator(
         conversationRepository.saveConversation(resetConv, persistToDisk = prefs.saveConversationHistory)
         runtime.resetConversationSession()
         _sessionState.value = _sessionState.value.copy(activeConversation = resetConv)
-        sendMessage(lastUser.content)
+        sendMessage(lastUser.content, retryDraft)
+    }
+
+    private suspend fun reconstructRetryDraft(
+        conversationId: String,
+        attachments: List<AiAttachmentRef>
+    ): PendingAttachmentDraft {
+        val cached = failedTurnRetryDrafts.remove(conversationId)
+        if (cached != null && !cached.isEmpty) {
+            return cached
+        }
+        if (attachments.isEmpty()) return PendingAttachmentDraft()
+
+        var restoredFile: ExtractedLocalFile? = null
+        var restoredImage: PreparedVisionImage? = null
+
+        for (ref in attachments) {
+            val vaultPath = ref.vaultRelativePath ?: continue
+            val decrypted = runCatching { attachmentVault.readDecryptedAttachment(vaultPath) }.getOrNull() ?: continue
+            when (ref.kind) {
+                AiAttachmentKind.DOCUMENT_TEXT -> {
+                    val extractedText = String(decrypted, Charsets.UTF_8)
+                    val fileType = SupportedLocalFileType.entries.firstOrNull { type ->
+                        ref.mimeType.lowercase() in type.mimeTypes ||
+                            ref.displayName.substringAfterLast('.', "").equals(type.extension, ignoreCase = true)
+                    } ?: SupportedLocalFileType.TXT
+                    restoredFile = ExtractedLocalFile(
+                        displayName = ref.displayName,
+                        fileType = fileType,
+                        mimeType = ref.mimeType,
+                        originalSizeBytes = ref.sizeBytes,
+                        extractedText = extractedText,
+                        previewSnippet = ref.extractedPreview
+                            ?: extractedText.take(LocalFileProcessor.PREVIEW_SNIPPET_CHARS),
+                        wasTruncated = ref.wasTruncated
+                    )
+                }
+                AiAttachmentKind.IMAGE_VISION -> {
+                    val (w, h) = parsePreviewDimensions(ref.extractedPreview)
+                    restoredImage = PreparedVisionImage(
+                        displayName = ref.displayName,
+                        mimeType = ref.mimeType,
+                        jpegBytes = decrypted,
+                        widthPx = w,
+                        heightPx = h,
+                        originalSizeBytes = ref.sizeBytes
+                    )
+                }
+            }
+        }
+        return PendingAttachmentDraft(
+            extractedFile = restoredFile,
+            visionImage = restoredImage
+        )
+    }
+
+    private fun parsePreviewDimensions(preview: String?): Pair<Int, Int> {
+        if (preview.isNullOrBlank()) return 0 to 0
+        val parts = preview.split('×', 'x', 'X')
+        if (parts.size != 2) return 0 to 0
+        val w = parts[0].trim().toIntOrNull() ?: 0
+        val h = parts[1].trim().toIntOrNull() ?: 0
+        return w to h
     }
 
     private suspend fun appendUserMessage(

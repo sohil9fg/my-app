@@ -15,8 +15,13 @@ data class RuntimeInitConfig(
     val cacheDir: File,
     val supportsVision: Boolean,
     val maxNumTokens: Int = 4096,
-    val acceleratorPreference: AcceleratorPreference = AcceleratorPreference.AUTO
-)
+    val acceleratorPreference: AcceleratorPreference = AcceleratorPreference.AUTO,
+    val maxNumImages: Int = DEFAULT_MAX_NUM_IMAGES
+) {
+    companion object {
+        const val DEFAULT_MAX_NUM_IMAGES = 4
+    }
+}
 
 data class RuntimeInitResult(
     val textAccelerator: ActiveAccelerator,

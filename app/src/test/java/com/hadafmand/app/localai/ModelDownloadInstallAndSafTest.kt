@@ -74,7 +74,7 @@ class ModelDownloadInstallAndSafTest {
     private fun makeTestSpec(
         id: String = "test-model",
         bytes: ByteArray,
-        url: String = "https://huggingface.co/litert-community/test/resolve/abc123/test.litertlm",
+        url: String = "https://huggingface.co/litert-community/test/resolve/0123456789abcdef0123456789abcdef01234567/test.litertlm",
         shaOverride: String? = null
     ): ModelSpec = ModelSpec(
         id = id,
@@ -82,7 +82,7 @@ class ModelDownloadInstallAndSafTest {
         displayNameFa = "مدل تستی",
         version = "1.0",
         repository = "litert-community/test",
-        immutableRevision = "abc123",
+        immutableRevision = "0123456789abcdef0123456789abcdef01234567",
         fileName = "test.litertlm",
         downloadUrl = url,
         fileSizeBytes = bytes.size.toLong(),
@@ -161,7 +161,14 @@ class ModelDownloadInstallAndSafTest {
                 } else {
                     val start = rangeStartByte.toInt()
                     val remaining = payload.copyOfRange(start, payload.size)
-                    return HttpDownloadStream(206, remaining.size.toLong(), null, ByteArrayInputStream(remaining)) {}
+                    return HttpDownloadStream(
+                        responseCode = 206,
+                        contentLength = remaining.size.toLong(),
+                        redirectLocation = null,
+                        inputStream = ByteArrayInputStream(remaining),
+                        contentRange = "bytes $start-${payload.size - 1}/${payload.size}",
+                        closeAction = {}
+                    )
                 }
             }
         }

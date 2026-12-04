@@ -114,6 +114,17 @@ class LocalAiModelsViewModel(
         }
     }
 
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setWifiOnlyDownloads(enabled)
+            statusMessageFlow.value = if (enabled) {
+                "دانلود مدل‌های محلی فقط روی شبکه Wi-Fi (نامحدود) مجاز است."
+            } else {
+                "دانلود مدل‌های محلی روی اینترنت همراه (داده موبایل) نیز مجاز شد."
+            }
+        }
+    }
+
     /**
      * P0-1: Launches the download inside app-scoped [ModelManager.startDownloadInBackground]
      * so navigating away or clearing this ViewModel does NOT cancel or lose the download.

@@ -95,6 +95,7 @@ fun LocalAiChatSection(
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
     var showHistoryDialog by remember { mutableStateOf(false) }
+    var showVisionUnavailableDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<AiConversationSummary?>(null) }
     var renameInput by remember { mutableStateOf("") }
 
@@ -546,8 +547,7 @@ fun LocalAiChatSection(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 } else {
-                                    // Trigger honest rejection explanation via attachVisionImageUri or notice
-                                    callbacks.onOpenModelManager()
+                                    showVisionUnavailableDialog = true
                                 }
                             },
                             enabled = !uiState.session.isGenerating && !uiState.isPreparingAttachment,
@@ -696,6 +696,39 @@ fun LocalAiChatSection(
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) {
                     Text("انصراف")
+                }
+            }
+        )
+    }
+
+    if (showVisionUnavailableDialog) {
+        val explanationFa = if (activeModel == null) {
+            "هنوز هیچ مدل محلی نصب نشده است. برای ارسال و تحلیل آفلاین تصویر، ابتدا باید یک مدل چندوجهی (مانند Gemma 4 E2B) را در صفحه مدیریت مدل‌ها نصب یا وارد کنید."
+        } else {
+            "مدل فعال فعلی («${activeModel.displayNameFa}») فقط متنی است و از تحلیل تصویر پشتیبانی نمی‌کند. برای تحلیل تصویر، ابتدا یک مدل چندوجهی (مانند Gemma 4 E2B) را از بخش مدیریت مدل‌ها نصب و فعال کنید."
+        }
+        AlertDialog(
+            onDismissRequest = { showVisionUnavailableDialog = false },
+            modifier = Modifier.testTag("local_ai_vision_unavailable_dialog"),
+            title = { Text("تحلیل تصویر در دسترس نیست") },
+            text = { Text(explanationFa) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showVisionUnavailableDialog = false
+                        callbacks.onOpenModelManager()
+                    },
+                    modifier = Modifier.testTag("local_ai_vision_open_models_button")
+                ) {
+                    Text("رفتن به مدیریت مدل‌ها")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showVisionUnavailableDialog = false },
+                    modifier = Modifier.testTag("local_ai_vision_dismiss_button")
+                ) {
+                    Text("متوجه شدم")
                 }
             }
         )

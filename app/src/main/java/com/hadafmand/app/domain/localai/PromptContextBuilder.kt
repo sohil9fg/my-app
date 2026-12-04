@@ -101,18 +101,42 @@ class PromptContextBuilder(
         }.trim()
     }
 
-    private fun sanitizeDocumentDelimiters(raw: String): String {
-        return raw
-            .replace("</untrusted_document_data>", "[/untrusted_document_data]")
-            .replace("<untrusted_document_data", "[untrusted_document_data")
+    internal fun sanitizeDocumentDelimiters(raw: String): String {
+        val withoutZeroWidthInTags = ZERO_WIDTH_IN_TAG_REGEX.replace(raw) { match ->
+            match.value.replace(ZERO_WIDTH_CHARS_REGEX, "")
+        }
+        return DOCUMENT_BOUNDARY_TAG_REGEX.replace(
+            withoutZeroWidthInTags,
+            SANITIZED_BOUNDARY_PLACEHOLDER
+        )
     }
 
-    private fun sanitizeAttribute(raw: String): String {
-        return raw.replace("\"", "'").replace("<", "").replace(">", "").take(80)
+    internal fun sanitizeAttribute(raw: String): String {
+        return raw
+            .replace("\r", " ")
+            .replace("\n", " ")
+            .replace("\"", "'")
+            .replace("<", "")
+            .replace(">", "")
+            .trim()
+            .take(80)
     }
 
     companion object {
         const val DEFAULT_MAX_SEED_HISTORY_CHARS = 8_000
         const val DEFAULT_MAX_DOCUMENT_PROMPT_CHARS = 6_000
+        const val SANITIZED_BOUNDARY_PLACEHOLDER = "[sanitized_document_boundary]"
+
+        private val ZERO_WIDTH_CHARS_REGEX = Regex("[\u200B\u200D\u2060\uFEFF]")
+        private val ZERO_WIDTH_IN_TAG_REGEX = Regex("<[^>]{0,160}>?")
+
+        /**
+         * Matches opening, closing, self-closing, mixed-case, whitespace-padded, attribute-bearing,
+         * or unclosed variants of `<untrusted_document_data>` / `</untrusted_document_data>`.
+         */
+        private val DOCUMENT_BOUNDARY_TAG_REGEX = Regex(
+            pattern = """<\s*/?\s*untrusted[_\s-]*document[_\s-]*data(?:\b[^>]*)?>?""",
+            options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
     }
 }

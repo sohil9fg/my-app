@@ -56,30 +56,46 @@ data class ModelSpec(
 ) {
     val canDirectDownload: Boolean
         get() = artifactPinStatus == ArtifactPinStatus.VERIFIED_PINNED &&
+            fileSizeBytes > 0L &&
             !downloadUrl.isNullOrBlank() &&
             !sha256.isNullOrBlank() &&
-            !immutableRevision.isNullOrBlank()
+            sha256.matches(SHA256_HEX_REGEX) &&
+            !immutableRevision.isNullOrBlank() &&
+            immutableRevision.matches(FULL_COMMIT_SHA_REGEX) &&
+            downloadUrl.contains("/resolve/$immutableRevision/")
+
+    companion object {
+        val FULL_COMMIT_SHA_REGEX = Regex("^[0-9a-fA-F]{40}$")
+        val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+    }
 }
 
 /**
  * Curated catalog of open-license (Apache 2.0), ungated LiteRT-LM `.litertlm` models.
- * No model advertises capabilities that are unverified, and no unverified SHA-256 is used for remote downloads.
+ * No model advertises capabilities that are unverified, and no unverified SHA-256 or
+ * abbreviated commit hash is ever enabled for remote HTTPS downloads.
  */
 object ModelCatalog {
 
     private const val MB = 1024L * 1024L
 
+    /**
+     * Full verified 40-character Git commit SHA on `litert-community/Qwen3-0.6B`
+     * (tokenizer.json alignment update; replaces abbreviated `e668717`).
+     */
+    const val QWEN3_0_6B_VERIFIED_COMMIT_SHA = "e6687177e00897731e7716267eebd4eba0dde7c2"
+
     val QWEN3_0_6B_INT4 = ModelSpec(
         id = "qwen3-0.6b-int4",
         displayName = "Qwen3 0.6B (INT4 Compact)",
-        displayNameFa = "Qwen3 0.6B سبک (مناسب گوشی‌های پایه)",
+        displayNameFa = "Qwen3 0.6B سبک (مناسب گوشی‌های پایه — ورود با SAF)",
         version = "2026.01-wi4b32",
         repository = "litert-community/Qwen3-0.6B",
-        immutableRevision = "e668717",
+        immutableRevision = QWEN3_0_6B_VERIFIED_COMMIT_SHA,
         fileName = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
-        downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e668717/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
-        fileSizeBytes = 343_490_560L,
-        sha256 = "bf1aba9ce8d963124407353c6aa4cbf72eba78db21ae133de983eac672ce83e0",
+        downloadUrl = null,
+        fileSizeBytes = 344_671_744L,
+        sha256 = null,
         license = "Apache 2.0",
         licenseUrl = "https://www.apache.org/licenses/LICENSE-2.0",
         supportedTasks = setOf(
@@ -97,10 +113,10 @@ object ModelCatalog {
         requiredTier = DeviceCapabilityTier.BASIC,
         limitationsFa = listOf(
             "فقط متنی — قابلیت تحلیل تصویر (Vision) ندارد.",
-            "به دلیل فشرده‌سازی INT4 ممکن است در استدلال‌های پیچیده دقت کمتری نسبت به نسخه INT8 داشته باشد.",
+            "دانلود مستقیم HTTPS این نسخه تا تطبیق نهایی هش SHA-256 دقیق روی شناسه کامیت غیرفعال است؛ می‌توانید فایل معتبر .litertlm را با SAF وارد کنید.",
             "پنجره زمینه حداکثر ۴۰۹۶ توکن است."
         ),
-        artifactPinStatus = ArtifactPinStatus.VERIFIED_PINNED
+        artifactPinStatus = ArtifactPinStatus.PENDING_EXACT_ARTIFACT_PIN
     )
 
     val QWEN3_0_6B_INT8 = ModelSpec(
@@ -109,10 +125,10 @@ object ModelCatalog {
         displayNameFa = "Qwen3 0.6B متعادل (پیشنهادی گفت‌وگوی متنی)",
         version = "2026.01-int8",
         repository = "litert-community/Qwen3-0.6B",
-        immutableRevision = "e668717",
+        immutableRevision = QWEN3_0_6B_VERIFIED_COMMIT_SHA,
         fileName = "Qwen3-0.6B.litertlm",
-        downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e668717/Qwen3-0.6B.litertlm",
-        fileSizeBytes = 614_236_160L,
+        downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/$QWEN3_0_6B_VERIFIED_COMMIT_SHA/Qwen3-0.6B.litertlm",
+        fileSizeBytes = 613_722_264L,
         sha256 = "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108",
         license = "Apache 2.0",
         licenseUrl = "https://www.apache.org/licenses/LICENSE-2.0",

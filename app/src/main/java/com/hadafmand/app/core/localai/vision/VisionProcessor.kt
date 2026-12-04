@@ -3,11 +3,14 @@ package com.hadafmand.app.core.localai.vision
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.hadafmand.app.core.localai.LocalAiSafeLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
@@ -17,7 +20,8 @@ data class PreparedVisionImage(
     val jpegBytes: ByteArray,
     val widthPx: Int,
     val heightPx: Int,
-    val originalSizeBytes: Long
+    val originalSizeBytes: Long,
+    val exifOrientation: Int = ExifInterface.ORIENTATION_NORMAL
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -55,7 +59,8 @@ sealed class VisionPrepareResult {
 class VisionProcessor(
     private val maxInputBytes: Long = DEFAULT_MAX_INPUT_BYTES,
     private val maxDimensionPx: Int = DEFAULT_MAX_DIMENSION_PX,
-    private val jpegQuality: Int = DEFAULT_JPEG_QUALITY
+    private val jpegQuality: Int = DEFAULT_JPEG_QUALITY,
+    private val exifOrientationReader: (ByteArray) -> Int = ::defaultReadExifOrientation
 ) {
     suspend fun prepareFromUri(
         context: Context,
@@ -135,6 +140,7 @@ class VisionProcessor(
             )
         }
 
+        val exifOrientation = exifOrientationReader(rawBytes)
         val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, targetMaxDim)
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
@@ -142,6 +148,7 @@ class VisionProcessor(
         }
 
         var decoded: Bitmap? = null
+        var oriented: Bitmap? = null
         var scaled: Bitmap? = null
         try {
             decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
@@ -150,14 +157,16 @@ class VisionProcessor(
                     reasonFa = "خطا در پردازش تصویر انتخاب‌شده."
                 )
 
-            val working = if (decoded.width > targetMaxDim || decoded.height > targetMaxDim) {
-                val ratio = targetMaxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
-                val newW = (decoded.width * ratio).toInt().coerceAtLeast(1)
-                val newH = (decoded.height * ratio).toInt().coerceAtLeast(1)
-                scaled = Bitmap.createScaledBitmap(decoded, newW, newH, true)
+            oriented = applyExifOrientation(decoded, exifOrientation)
+
+            val working = if (oriented.width > targetMaxDim || oriented.height > targetMaxDim) {
+                val ratio = targetMaxDim.toFloat() / maxOf(oriented.width, oriented.height).toFloat()
+                val newW = (oriented.width * ratio).toInt().coerceAtLeast(1)
+                val newH = (oriented.height * ratio).toInt().coerceAtLeast(1)
+                scaled = Bitmap.createScaledBitmap(oriented, newW, newH, true)
                 scaled
             } else {
-                decoded
+                oriented
             }
 
             val outStream = ByteArrayOutputStream()
@@ -180,7 +189,8 @@ class VisionProcessor(
                     "preparedBytes" to jpegBytes.size,
                     "width" to finalW,
                     "height" to finalH,
-                    "sampleSize" to sampleSize
+                    "sampleSize" to sampleSize,
+                    "exifOrientation" to exifOrientation
                 )
             )
             VisionPrepareResult.Ready(
@@ -190,7 +200,8 @@ class VisionProcessor(
                     jpegBytes = jpegBytes,
                     widthPx = finalW,
                     heightPx = finalH,
-                    originalSizeBytes = rawBytes.size.toLong()
+                    originalSizeBytes = rawBytes.size.toLong(),
+                    exifOrientation = exifOrientation
                 )
             )
         } catch (oom: OutOfMemoryError) {
@@ -200,13 +211,41 @@ class VisionProcessor(
                 reasonFa = "حافظه رم برای پردازش این تصویر کافی نیست؛ لطفاً تصویر کوچک‌تری انتخاب کنید."
             )
         } finally {
-            if (scaled != null && scaled !== decoded && !scaled.isRecycled) {
+            if (scaled != null && scaled !== oriented && scaled !== decoded && !scaled.isRecycled) {
                 scaled.recycle()
+            }
+            if (oriented != null && oriented !== decoded && !oriented.isRecycled) {
+                oriented.recycle()
             }
             if (decoded != null && !decoded.isRecycled) {
                 decoded.recycle()
             }
         }
+    }
+
+    /**
+     * Normalizes pixel orientation according to EXIF tag values (P2-6) so rotated mobile camera
+     * captures are always sent upright to the multimodal vision encoder.
+     */
+    internal fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
     internal fun detectImageMimeByMagicBytes(bytes: ByteArray): String? {
@@ -287,5 +326,12 @@ class VisionProcessor(
         const val DEFAULT_JPEG_QUALITY = 85
 
         val ALLOWED_MIME_TYPES: Set<String> = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+
+        internal fun defaultReadExifOrientation(rawBytes: ByteArray): Int {
+            return runCatching {
+                ExifInterface(ByteArrayInputStream(rawBytes))
+                    .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        }
     }
 }

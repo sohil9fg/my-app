@@ -70,7 +70,10 @@ data class DeviceHardwareSnapshot(
 }
 
 /**
- * Actual measured inference metrics recorded ONLY after a real model execution.
+ * Inference telemetry recorded ONLY after a real model execution.
+ * Clearly separates directly measured facts (load time, TTFT, total monotonic duration,
+ * emitted chars/sec, native heap / PSS memory) from approximate heuristic estimates
+ * (`estimatedTokensPerSecond` derived from `chars / 4`).
  * Null when no model has been executed on this device yet.
  */
 data class MeasuredPerformanceSnapshot(
@@ -78,9 +81,17 @@ data class MeasuredPerformanceSnapshot(
     val backendUsed: String,
     val modelLoadTimeMs: Long,
     val timeToFirstTokenMs: Long?,
+    /** Heuristic token speed estimate (~4 chars/token); kept for compatibility with [estimatedTokensPerSecond]. */
     val tokensPerSecond: Double?,
     val peakHeapDeltaBytes: Long?,
-    val measuredAtUtcMillis: Long
+    val measuredAtUtcMillis: Long,
+    val totalGenerationDurationMs: Long? = null,
+    val emittedCharacters: Int? = null,
+    val measuredCharsPerSecond: Double? = null,
+    val estimatedTokensPerSecond: Double? = tokensPerSecond,
+    val isTokenSpeedEstimated: Boolean = true,
+    val nativeHeapBytes: Long? = null,
+    val processPssBytes: Long? = null
 )
 
 data class CapabilityFeatureMatrix(

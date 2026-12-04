@@ -215,7 +215,7 @@ class Phase3DownloadAndRuntimeRegressionTest {
         repository = "litert-community/test",
         immutableRevision = "abcdef1234567890abcdef1234567890abcdef12",
         fileName = "$id.litertlm",
-        downloadUrl = "https://huggingface.co/litert-community/test/resolve/abcdef1234567890/$id.litertlm",
+        downloadUrl = "https://huggingface.co/litert-community/test/resolve/abcdef1234567890abcdef1234567890abcdef12/$id.litertlm",
         fileSizeBytes = bytes.size.toLong(),
         sha256 = sha256Hex(bytes),
         license = "Apache 2.0",
@@ -279,7 +279,15 @@ class Phase3DownloadAndRuntimeRegressionTest {
                     }
                 }
                 val code = if (rangeStartByte > 0L) 206 else 200
-                return HttpDownloadStream(code, (payload.size - start).toLong(), null, stream) {}
+                val contentRange = if (code == 206) "bytes $start-${payload.size - 1}/${payload.size}" else null
+                return HttpDownloadStream(
+                    responseCode = code,
+                    contentLength = (payload.size - start).toLong(),
+                    redirectLocation = null,
+                    inputStream = stream,
+                    contentRange = contentRange,
+                    closeAction = {}
+                )
             }
         }
 
@@ -356,7 +364,14 @@ class Phase3DownloadAndRuntimeRegressionTest {
                 observedRanges += rangeStartByte
                 val start = rangeStartByte.toInt()
                 val rest = payload.copyOfRange(start, payload.size)
-                return HttpDownloadStream(206, rest.size.toLong(), null, ByteArrayInputStream(rest)) {}
+                return HttpDownloadStream(
+                    responseCode = 206,
+                    contentLength = rest.size.toLong(),
+                    redirectLocation = null,
+                    inputStream = ByteArrayInputStream(rest),
+                    contentRange = "bytes $start-${payload.size - 1}/${payload.size}",
+                    closeAction = {}
+                )
             }
         }
         val restartedStorage = ModelStorageManager(root, cryptoProvider)

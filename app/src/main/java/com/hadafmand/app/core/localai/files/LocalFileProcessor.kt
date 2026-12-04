@@ -291,7 +291,20 @@ class LocalFileProcessor(
                 reasonFa = "بخش متنی word/document.xml در فایل DOCX یافت نشد."
             )
 
-        val extracted = runCatching { parseDocxDocumentXml(xmlBytes) }.getOrElse {
+        if (containsForbiddenXmlDtd(xmlBytes)) {
+            return LocalFileExtractionResult.Rejected(
+                code = "DOCX_DTD_FORBIDDEN",
+                reasonFa = "اعلان‌های ناامن DTD/ENTITY در ساختار XML فایل DOCX شناسایی و مسدود شد."
+            )
+        }
+
+        val extracted = runCatching { parseDocxDocumentXml(xmlBytes) }.getOrElse { err ->
+            if (err is SecurityException) {
+                return LocalFileExtractionResult.Rejected(
+                    code = "DOCX_DTD_FORBIDDEN",
+                    reasonFa = "اعلان‌های ناامن DTD/ENTITY در ساختار XML فایل DOCX شناسایی و مسدود شد."
+                )
+            }
             return LocalFileExtractionResult.Rejected(
                 code = "DOCX_XML_PARSE_ERROR",
                 reasonFa = "خطا در خواندن متن ساختار XML فایل DOCX."
@@ -320,17 +333,28 @@ class LocalFileProcessor(
         )
     }
 
+    internal fun containsForbiddenXmlDtd(xmlBytes: ByteArray): Boolean {
+        val text = String(xmlBytes, StandardCharsets.UTF_8)
+        return FORBIDDEN_XML_DTD_REGEX.containsMatchIn(text)
+    }
+
     private fun parseDocxDocumentXml(xmlBytes: ByteArray): String {
         val factory = XmlPullParserFactory.newInstance().apply {
             isNamespaceAware = true
+            setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
         }
         val parser = factory.newPullParser()
+        runCatching { parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
+        runCatching { parser.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { parser.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        runCatching { parser.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
         parser.setInput(ByteArrayInputStream(xmlBytes), StandardCharsets.UTF_8.name())
 
         val sb = StringBuilder()
         var eventType = parser.eventType
         while (eventType != XmlPullParser.END_DOCUMENT && sb.length <= maxExtractedChars + 128) {
             when (eventType) {
+                XmlPullParser.DOCDECL -> throw SecurityException("DOCX DTD declaration is forbidden")
                 XmlPullParser.START_TAG -> {
                     when (parser.name) {
                         "t" -> {
@@ -499,6 +523,10 @@ class LocalFileProcessor(
         private val PDF_MAGIC = "%PDF-".toByteArray(StandardCharsets.US_ASCII)
         private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
         private val OLE2_MAGIC = byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte())
+        private val FORBIDDEN_XML_DTD_REGEX = Regex(
+            pattern = """<!\s*(DOCTYPE|ENTITY)\b""",
+            options = setOf(RegexOption.IGNORE_CASE)
+        )
 
         private val pdfBoxInitialized = AtomicBoolean(false)
 

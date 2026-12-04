@@ -659,6 +659,7 @@ private fun HadafmandNavHost(
                     LocalAiModelsCallbacks(
                         onSetSelectionMode = modelsVm::setSelectionMode,
                         onSetAccelerator = modelsVm::setAcceleratorPreference,
+                        onSetWifiOnlyDownloads = modelsVm::setWifiOnlyDownloads,
                         onStartDownload = modelsVm::startDownload,
                         onPauseDownload = modelsVm::pauseDownload,
                         onCancelDownload = modelsVm::cancelDownload,

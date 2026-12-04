@@ -1,5 +1,6 @@
 package com.hadafmand.app.core.localai.runtime
 
+import android.os.SystemClock
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -23,9 +24,10 @@ import kotlinx.coroutines.flow.mapNotNull
  * - Explicitly sets `automaticToolCalling = false` and `tools = emptyList()` so the model
  *   can never execute unauthorized app mutations autonomously.
  * - Enforces ordered shutdown: `Conversation.close()` ALWAYS runs before `Engine.close()`.
+ * - Uses monotonic elapsed time (`SystemClock.elapsedRealtime` / `System.nanoTime`) for load duration.
  */
 class LiteRtLmRuntimeAdapter(
-    private val clockElapsedMs: () -> Long = { System.currentTimeMillis() }
+    private val clockElapsedMs: () -> Long = ::defaultMonotonicElapsedMs
 ) : LocalInferenceBackend {
 
     @Volatile
@@ -71,7 +73,7 @@ class LiteRtLmRuntimeAdapter(
                     visionBackend = visionAcc?.let { toLiteRtBackend(it) },
                     audioBackend = null,
                     maxNumTokens = config.maxNumTokens,
-                    maxNumImages = if (visionAcc != null) 1 else null,
+                    maxNumImages = if (visionAcc != null) config.maxNumImages.coerceAtLeast(1) else null,
                     cacheDir = config.cacheDir.absolutePath
                 )
                 candidateEngine = Engine(engineConfig)
@@ -305,6 +307,13 @@ class LiteRtLmRuntimeAdapter(
                 ActiveAccelerator.CPU to ActiveAccelerator.GPU,
                 ActiveAccelerator.CPU to ActiveAccelerator.CPU
             )
+        }
+    }
+
+    companion object {
+        internal fun defaultMonotonicElapsedMs(): Long {
+            return runCatching { SystemClock.elapsedRealtime() }
+                .getOrElse { System.nanoTime() / 1_000_000L }
         }
     }
 }
