@@ -77,6 +77,27 @@ data class ExamInput(
     val maxScore: Double? = null
 )
 
+// General editor contracts deliberately exclude completion, due/start time and grade fields.
+data class AssignmentDetailsInput(
+    val subjectId: Long?,
+    val subjectNameSnapshot: String? = null,
+    val title: String,
+    val description: String? = null,
+    val dueDateJalali: Int,
+    val priority: AssignmentPriority = AssignmentPriority.MEDIUM,
+    val estimatedMinutes: Int? = null
+)
+
+data class ExamDetailsInput(
+    val subjectId: Long?,
+    val subjectNameSnapshot: String? = null,
+    val title: String,
+    val syllabusNotes: String? = null,
+    val examDateJalali: Int,
+    val durationMinutes: Int? = null,
+    val examType: ExamType = ExamType.CLASS_EXAM
+)
+
 data class AssignmentsAndExamsOverview(
     val todayJalaliInt: Int,
     val subjects: List<SubjectEntity>,

@@ -576,6 +576,7 @@ fun SmartResearchSection(
     var showCreateProposal by remember { mutableStateOf(false) }
     var addSourceProjectId by remember { mutableStateOf<String?>(null) }
     var addFindingProjectId by remember { mutableStateOf<String?>(null) }
+    var addUncertaintyProjectId by remember { mutableStateOf<String?>(null) }
     var exportProjectId by remember { mutableStateOf<String?>(null) }
 
     val exportPackLauncher = rememberLauncherForActivityResult(
@@ -646,6 +647,7 @@ fun SmartResearchSection(
                     onReject = { callbacks.onDecideResearchApproval(project.id, false) },
                     onAddSource = { addSourceProjectId = project.id },
                     onAddFinding = { addFindingProjectId = project.id },
+                    onAddUncertainty = { addUncertaintyProjectId = project.id },
                     onFinalize = { callbacks.onFinalizeResearchReport(project.id) },
                     onExport = {
                         exportProjectId = project.id
@@ -742,6 +744,37 @@ fun SmartResearchSection(
             dismissButton = { TextButton(onClick = { addFindingProjectId = null }) { Text("لغو") } }
         )
     }
+
+
+    addUncertaintyProjectId?.let { projId ->
+        var uncertaintyText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { addUncertaintyProjectId = null },
+            title = { Text("ثبت عدم‌قطعیت پژوهش") },
+            text = {
+                OutlinedTextField(
+                    value = uncertaintyText,
+                    onValueChange = { uncertaintyText = it },
+                    label = { Text("شرح عدم‌قطعیت یا شکاف داده") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (uncertaintyText.isNotBlank()) {
+                            callbacks.onAddResearchUncertainty(projId, uncertaintyText.trim())
+                            addUncertaintyProjectId = null
+                        }
+                    },
+                    enabled = uncertaintyText.isNotBlank()
+                ) { Text("ثبت") }
+            },
+            dismissButton = {
+                TextButton(onClick = { addUncertaintyProjectId = null }) { Text("انصراف") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -751,6 +784,7 @@ private fun ResearchProjectCard(
     onReject: () -> Unit,
     onAddSource: () -> Unit,
     onAddFinding: () -> Unit,
+    onAddUncertainty: () -> Unit,
     onFinalize: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit
@@ -793,6 +827,7 @@ private fun ResearchProjectCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = onAddSource) { Text("+ منبع") }
                     TextButton(onClick = onAddFinding) { Text("+ یافته") }
+                    TextButton(onClick = onAddUncertainty) { Text("+ عدم‌قطعیت") }
                     TextButton(onClick = onFinalize) {
                         Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))

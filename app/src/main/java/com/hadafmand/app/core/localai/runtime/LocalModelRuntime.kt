@@ -91,6 +91,11 @@ class LocalModelRuntime(
 
     private val _state = MutableStateFlow(LocalRuntimeState())
     val stateFlow: StateFlow<LocalRuntimeState> = _state.asStateFlow()
+    val isFullyUnloaded: Boolean
+        get() = _state.value.phase == RuntimePhase.UNLOADED &&
+            _state.value.loadedModelId == null &&
+            !backend.isEngineInitialized &&
+            !backend.isSessionAlive
 
     @Volatile
     private var loadedModelId: String? = null
@@ -138,108 +143,114 @@ class LocalModelRuntime(
         maxNumImages: Int = maxNumImagesPerSession
     ): Result<RuntimeInitResult> = runtimeMutex.withLock {
         withContext(inferenceDispatcher) {
-            val effectiveMaxImages = maxNumImages.coerceAtLeast(1)
-            val configMatchesLoaded = backend.isEngineInitialized &&
-                loadedModelId == record.modelId &&
-                loadedModelFilePath == modelFile.absolutePath &&
-                loadedAcceleratorPreference == acceleratorPreference &&
-                loadedMaxNumTokens == maxNumTokens &&
-                loadedMaxNumImages == effectiveMaxImages &&
-                loadedSupportsVision == record.supportsVision
+            ensureModelLoadedLocked(record, modelFile, acceleratorPreference, maxNumTokens, maxNumImages)
+        }
+    }
 
-            if (configMatchesLoaded) {
-                val existing = RuntimeInitResult(
+    private fun ensureModelLoadedLocked(
+        record: InstalledModelRecord,
+        modelFile: File,
+        acceleratorPreference: AcceleratorPreference,
+        maxNumTokens: Int,
+        maxNumImages: Int
+    ): Result<RuntimeInitResult> {
+        val effectiveMaxImages = maxNumImages.coerceAtLeast(1)
+        val configMatchesLoaded = backend.isEngineInitialized &&
+            loadedModelId == record.modelId &&
+            loadedModelFilePath == modelFile.absolutePath &&
+            loadedAcceleratorPreference == acceleratorPreference &&
+            loadedMaxNumTokens == maxNumTokens &&
+            loadedMaxNumImages == effectiveMaxImages &&
+            loadedSupportsVision == record.supportsVision
+
+        if (configMatchesLoaded) {
+            return Result.success(
+                RuntimeInitResult(
                     textAccelerator = _state.value.textAccelerator ?: ActiveAccelerator.CPU,
                     visionAccelerator = _state.value.visionAccelerator,
                     loadDurationMs = lastLoadDurationMs
                 )
-                return@withContext Result.success(existing)
-            }
-
-            val reloadingForConfigChange = backend.isEngineInitialized
-            if (reloadingForConfigChange) {
-                LocalAiSafeLogger.info(
-                    component = "LocalModelRuntime",
-                    event = "engine_reloading_for_config_change",
-                    metadata = mapOf(
-                        "modelId" to record.modelId,
-                        "pref" to acceleratorPreference.name,
-                        "maxTokens" to maxNumTokens,
-                        "maxImages" to effectiveMaxImages
-                    )
-                )
-                backend.closeConversationSession()
-                backend.closeEngine()
-            }
-
-            _state.value = _state.value.copy(
-                phase = RuntimePhase.LOADING,
-                loadedModelNameFa = record.displayNameFa,
-                lastErrorFa = null
             )
+        }
 
-            runCatching {
-                val initResult = backend.initializeEngine(
-                    RuntimeInitConfig(
-                        modelId = record.modelId,
-                        modelFile = modelFile,
-                        cacheDir = cacheDir,
-                        supportsVision = record.supportsVision,
-                        maxNumTokens = maxNumTokens,
-                        acceleratorPreference = acceleratorPreference,
-                        maxNumImages = effectiveMaxImages
-                    )
-                )
-                loadedModelId = record.modelId
-                loadedModelFilePath = modelFile.absolutePath
-                loadedAcceleratorPreference = acceleratorPreference
-                loadedMaxNumTokens = maxNumTokens
-                loadedMaxNumImages = effectiveMaxImages
-                loadedSupportsVision = record.supportsVision
-                activeConversationId = null
-                activeSystemInstructionHash = null
-                imagesSentInActiveSession = 0
-                sessionNeedsRecreation = true
-                lastLoadDurationMs = initResult.loadDurationMs
-
-                _state.value = LocalRuntimeState(
-                    phase = RuntimePhase.READY,
-                    loadedModelId = record.modelId,
-                    loadedModelNameFa = record.displayNameFa,
-                    loadedAcceleratorPreference = acceleratorPreference,
-                    loadedMaxNumTokens = maxNumTokens,
-                    textAccelerator = initResult.textAccelerator,
-                    visionAccelerator = initResult.visionAccelerator,
-                    activeConversationId = null,
-                    sessionNeedsRecreation = true,
-                    lastErrorFa = null
-                )
-                initResult
-            }.onFailure { err ->
-                loadedModelId = null
-                loadedModelFilePath = null
-                loadedAcceleratorPreference = null
-                loadedMaxNumTokens = null
-                loadedMaxNumImages = null
-                loadedSupportsVision = null
-                activeConversationId = null
-                activeSystemInstructionHash = null
-                imagesSentInActiveSession = 0
-                sessionNeedsRecreation = true
-                LocalAiSafeLogger.error(
-                    component = "LocalModelRuntime",
-                    event = "engine_load_failed",
-                    throwable = err,
-                    metadata = mapOf("modelId" to record.modelId)
-                )
-                _state.value = LocalRuntimeState(
-                    phase = RuntimePhase.ERROR,
-                    loadedModelId = null,
-                    loadedModelNameFa = record.displayNameFa,
-                    lastErrorFa = err.message ?: "بارگذاری مدل در حافظه با خطا مواجه شد."
-                )
+        if (backend.isEngineInitialized || backend.isSessionAlive || loadedModelId != null) {
+            try {
+                unloadModelLocked("model_switch_or_config_change")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (error: Throwable) {
+                return Result.failure(error)
             }
         }
+
+        _state.value = LocalRuntimeState(
+            phase = RuntimePhase.LOADING,
+            loadedModelNameFa = record.displayNameFa
+        )
+
+        val initResult = try {
+            val result = backend.initializeEngine(
+                RuntimeInitConfig(
+                    modelId = record.modelId,
+                    modelFile = modelFile,
+                    cacheDir = cacheDir,
+                    supportsVision = record.supportsVision,
+                    maxNumTokens = maxNumTokens,
+                    acceleratorPreference = acceleratorPreference,
+                    maxNumImages = effectiveMaxImages
+                )
+            )
+            if (!backend.isEngineInitialized) {
+                throw IllegalStateException("موتور پس از گزارش موفقیت بارگذاری، آماده نیست.")
+            }
+            result
+        } catch (ce: CancellationException) {
+            _state.value = LocalRuntimeState(
+                phase = RuntimePhase.ERROR,
+                loadedModelNameFa = record.displayNameFa,
+                lastErrorFa = ce.message ?: "بارگذاری مدل لغو شد."
+            )
+            throw ce
+        } catch (error: Throwable) {
+            clearLoadedModelMetadata()
+            LocalAiSafeLogger.error(
+                component = "LocalModelRuntime",
+                event = "engine_load_failed",
+                throwable = error,
+                metadata = mapOf("modelId" to record.modelId)
+            )
+            _state.value = LocalRuntimeState(
+                phase = RuntimePhase.ERROR,
+                loadedModelNameFa = record.displayNameFa,
+                lastErrorFa = error.message ?: "بارگذاری مدل در حافظه با خطا مواجه شد."
+            )
+            return Result.failure(error)
+        }
+
+        loadedModelId = record.modelId
+        loadedModelFilePath = modelFile.absolutePath
+        loadedAcceleratorPreference = acceleratorPreference
+        loadedMaxNumTokens = maxNumTokens
+        loadedMaxNumImages = effectiveMaxImages
+        loadedSupportsVision = record.supportsVision
+        activeConversationId = null
+        activeSystemInstructionHash = null
+        imagesSentInActiveSession = 0
+        sessionNeedsRecreation = true
+        lastLoadDurationMs = initResult.loadDurationMs
+
+        _state.value = LocalRuntimeState(
+            phase = RuntimePhase.READY,
+            loadedModelId = record.modelId,
+            loadedModelNameFa = record.displayNameFa,
+            loadedAcceleratorPreference = acceleratorPreference,
+            loadedMaxNumTokens = maxNumTokens,
+            textAccelerator = initResult.textAccelerator,
+            visionAccelerator = initResult.visionAccelerator,
+            activeConversationId = null,
+            sessionNeedsRecreation = true
+        )
+        return Result.success(initResult)
     }
 
     /**
@@ -256,17 +267,19 @@ class LocalModelRuntime(
         acceleratorPreference: AcceleratorPreference,
         sessionConfig: SessionCreateConfig,
         prompt: InferencePrompt,
-        maxNumTokens: Int = 4096
+        maxNumTokens: Int = 4096,
+        maxNumImages: Int = maxNumImagesPerSession
     ): Flow<String> = flow {
-        val loaded = ensureModelLoaded(
-            record = record,
-            modelFile = modelFile,
-            acceleratorPreference = acceleratorPreference,
-            maxNumTokens = maxNumTokens
-        )
-        loaded.getOrElse { err -> throw err }
-
         runtimeMutex.withLock {
+            val loaded = ensureModelLoadedLocked(
+                record = record,
+                modelFile = modelFile,
+                acceleratorPreference = acceleratorPreference,
+                maxNumTokens = maxNumTokens,
+                maxNumImages = maxNumImages
+            )
+            loaded.getOrElse { err -> throw err }
+
             if (prompt.imageBytes != null && !backend.isVisionBackendReady) {
                 throw UnsupportedOperationException(
                     "مدل فعال فعلی از تحلیل تصویر (Vision) پشتیبانی نمی‌کند."
@@ -276,40 +289,40 @@ class LocalModelRuntime(
             cancellationRequested.set(false)
             isGenerating.set(true)
 
-            val effectiveMaxImages = (loadedMaxNumImages ?: maxNumImagesPerSession).coerceAtLeast(1)
-            val exceedsSessionImageBudget = prompt.imageBytes != null && imagesSentInActiveSession >= effectiveMaxImages
-            val requestedInstructionHash = sha256Hex(sessionConfig.systemInstruction)
-            val mustRecreate = sessionNeedsRecreation ||
-                activeConversationId != sessionConfig.conversationId ||
-                activeSystemInstructionHash != requestedInstructionHash ||
-                exceedsSessionImageBudget ||
-                !backend.isSessionAlive
-
-            if (mustRecreate) {
-                backend.closeConversationSession()
-                backend.createConversationSession(sessionConfig)
-                activeConversationId = sessionConfig.conversationId
-                activeSystemInstructionHash = requestedInstructionHash
-                imagesSentInActiveSession = 0
-                sessionNeedsRecreation = false
-            }
-
-            if (prompt.imageBytes != null) {
-                imagesSentInActiveSession++
-            }
-
-            _state.value = _state.value.copy(
-                phase = RuntimePhase.GENERATING,
-                activeConversationId = sessionConfig.conversationId,
-                sessionNeedsRecreation = false,
-                lastErrorFa = null
-            )
-
-            val genStartMs = clockMs()
             var firstTokenMs: Long? = null
             var emittedChars = 0
 
             try {
+                val effectiveMaxImages = (loadedMaxNumImages ?: maxNumImagesPerSession).coerceAtLeast(1)
+                val exceedsSessionImageBudget = prompt.imageBytes != null && imagesSentInActiveSession >= effectiveMaxImages
+                val requestedInstructionHash = sha256Hex(sessionConfig.systemInstruction)
+                val mustRecreate = sessionNeedsRecreation ||
+                    activeConversationId != sessionConfig.conversationId ||
+                    activeSystemInstructionHash != requestedInstructionHash ||
+                    exceedsSessionImageBudget ||
+                    !backend.isSessionAlive
+
+                if (mustRecreate) {
+                    backend.closeConversationSession()
+                    backend.createConversationSession(sessionConfig)
+                    activeConversationId = sessionConfig.conversationId
+                    activeSystemInstructionHash = requestedInstructionHash
+                    imagesSentInActiveSession = 0
+                    sessionNeedsRecreation = false
+                }
+
+                if (prompt.imageBytes != null) {
+                    imagesSentInActiveSession++
+                }
+
+                _state.value = _state.value.copy(
+                    phase = RuntimePhase.GENERATING,
+                    activeConversationId = sessionConfig.conversationId,
+                    sessionNeedsRecreation = false,
+                    lastErrorFa = null
+                )
+
+                val genStartMs = clockMs()
                 backend.streamResponse(prompt).collect { chunk ->
                     if (cancellationRequested.get()) {
                         throw CancellationException("Generation cancelled by user")
@@ -362,7 +375,17 @@ class LocalModelRuntime(
                 )
                 throw ce
             } catch (t: Throwable) {
-                backend.closeConversationSession()
+                try {
+                    backend.closeConversationSession()
+                } catch (cleanupError: Throwable) {
+                    if (cleanupError !== t) t.addSuppressed(cleanupError)
+                    LocalAiSafeLogger.error(
+                        component = "LocalModelRuntime",
+                        event = "generation_session_cleanup_failed",
+                        throwable = cleanupError,
+                        metadata = mapOf("modelId" to record.modelId)
+                    )
+                }
                 activeSystemInstructionHash = null
                 imagesSentInActiveSession = 0
                 sessionNeedsRecreation = true
@@ -439,33 +462,114 @@ class LocalModelRuntime(
     suspend fun unloadModel(reason: String) {
         cancellationRequested.set(true)
         if (isGenerating.get()) {
-            backend.cancelActiveProcess()
+            try {
+                backend.cancelActiveProcess()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (error: Throwable) {
+                throw recordUnloadFailure(reason, error)
+            }
         }
         runtimeMutex.withLock {
             withContext(inferenceDispatcher) {
-                backend.closeConversationSession()
-                backend.closeEngine()
-                loadedModelId = null
-                loadedModelFilePath = null
-                loadedAcceleratorPreference = null
-                loadedMaxNumTokens = null
-                loadedMaxNumImages = null
-                loadedSupportsVision = null
-                activeConversationId = null
-                activeSystemInstructionHash = null
-                imagesSentInActiveSession = 0
-                sessionNeedsRecreation = true
-                _state.value = LocalRuntimeState(
-                    phase = RuntimePhase.UNLOADED,
-                    sessionNeedsRecreation = true
-                )
-                LocalAiSafeLogger.info(
-                    component = "LocalModelRuntime",
-                    event = "model_unloaded",
-                    metadata = mapOf("reason" to reason)
-                )
+                unloadModelLocked(reason)
             }
         }
+    }
+
+    /**
+     * Runs another on-device model engine under the same lock used by LiteRT-LM.
+     * The external engine cannot start until this runtime is fully unloaded, and no
+     * LiteRT-LM engine can load until [block] has completed.
+     */
+    suspend fun <T> withExclusiveExternalEngine(
+        reason: String,
+        block: suspend () -> T
+    ): T {
+        cancellationRequested.set(true)
+        if (isGenerating.get()) {
+            try {
+                backend.cancelActiveProcess()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (error: Throwable) {
+                throw recordUnloadFailure(reason, error)
+            }
+        }
+
+        runtimeMutex.lock()
+        try {
+            withContext(inferenceDispatcher) {
+                if (!isFullyUnloaded) {
+                    unloadModelLocked(reason)
+                }
+            }
+            if (!isFullyUnloaded) {
+                throw recordUnloadFailure(
+                    reason,
+                    IllegalStateException("موتور LiteRT-LM پس از تخلیه همچنان فعال است.")
+                )
+            }
+            return block()
+        } finally {
+            runtimeMutex.unlock()
+        }
+    }
+
+    private fun unloadModelLocked(reason: String) {
+        _state.value = _state.value.copy(phase = RuntimePhase.CANCELLING, lastErrorFa = null)
+        try {
+            backend.closeConversationSession()
+            backend.closeEngine()
+            if (backend.isSessionAlive || backend.isEngineInitialized) {
+                throw IllegalStateException("موتور یا جلسه پس از درخواست بستن همچنان فعال است.")
+            }
+        } catch (ce: CancellationException) {
+            recordUnloadFailure(reason, ce)
+            throw ce
+        } catch (error: Throwable) {
+            throw recordUnloadFailure(reason, error)
+        }
+
+        clearLoadedModelMetadata()
+        _state.value = LocalRuntimeState(
+            phase = RuntimePhase.UNLOADED,
+            sessionNeedsRecreation = true
+        )
+        LocalAiSafeLogger.info(
+            component = "LocalModelRuntime",
+            event = "model_unloaded",
+            metadata = mapOf("reason" to reason)
+        )
+    }
+
+    private fun recordUnloadFailure(reason: String, error: Throwable): IllegalStateException {
+        val messageFa = "آزادسازی کامل مدل قبلی ناموفق بود؛ مدل جدید بارگذاری نشد. " +
+            (error.message?.takeIf { it.isNotBlank() } ?: "خطای نامشخص هنگام بستن موتور یا جلسه.")
+        _state.value = _state.value.copy(
+            phase = RuntimePhase.ERROR,
+            lastErrorFa = messageFa
+        )
+        LocalAiSafeLogger.error(
+            component = "LocalModelRuntime",
+            event = "model_unload_failed",
+            throwable = error,
+            metadata = mapOf("reason" to reason)
+        )
+        return IllegalStateException(messageFa, error)
+    }
+
+    private fun clearLoadedModelMetadata() {
+        loadedModelId = null
+        loadedModelFilePath = null
+        loadedAcceleratorPreference = null
+        loadedMaxNumTokens = null
+        loadedMaxNumImages = null
+        loadedSupportsVision = null
+        activeConversationId = null
+        activeSystemInstructionHash = null
+        imagesSentInActiveSession = 0
+        sessionNeedsRecreation = true
     }
 
     override fun close() {

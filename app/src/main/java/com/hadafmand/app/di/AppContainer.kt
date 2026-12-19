@@ -8,7 +8,11 @@ import com.hadafmand.app.core.holidays.CalendarOverlayStore
 import com.hadafmand.app.core.holidays.HolidayPackLoadState
 import com.hadafmand.app.core.holidays.MonthlyCalendarCheckManager
 import com.hadafmand.app.core.holidays.OfficialHolidayPackManager
+import com.hadafmand.app.core.prayer.IslamicPrayerTimesRepository
 import com.hadafmand.app.core.localai.files.LocalFileProcessor
+import com.hadafmand.app.core.localai.imagegeneration.EncryptedGeneratedImageStore
+import com.hadafmand.app.core.localai.imagegeneration.NoInstalledImageGenerationModelProvider
+import com.hadafmand.app.core.localai.imagegeneration.OfflineImageGenerationCoordinator
 import com.hadafmand.app.core.localai.model.AndroidDownloadNetworkPolicy
 import com.hadafmand.app.core.localai.model.ModelDownloader
 import com.hadafmand.app.core.localai.model.ModelInstaller
@@ -107,6 +111,13 @@ class AppContainer(
             context = applicationContext,
             calendarEngine = jalaliCalendarEngine,
             nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+        )
+    }
+
+    val prayerTimesRepository: IslamicPrayerTimesRepository by lazy {
+        IslamicPrayerTimesRepository(
+            context = applicationContext,
+            calendarEngine = jalaliCalendarEngine
         )
     }
 
@@ -220,7 +231,10 @@ class AppContainer(
             researchStore = researchStore,
             studyPreferencesRepository = studyPreferencesRepository,
             themePreferencesRepository = themePreferencesRepository,
-            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }
+            nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() },
+            timetableImageStore = timetableImageStore,
+            officialHolidayPackManager = officialHolidayPackManager,
+            monthlyCalendarCheckManager = monthlyCalendarCheckManager
         )
     }
 
@@ -417,6 +431,20 @@ class AppContainer(
         )
     }
 
+    val offlineImageGenerationCoordinator: OfflineImageGenerationCoordinator by lazy {
+        OfflineImageGenerationCoordinator(
+            profiler = deviceCapabilityProfiler,
+            runtime = localModelRuntime,
+            modelFilesRoot = File(applicationContext.filesDir, "local_ai/image_generation_models"),
+            modelProvider = NoInstalledImageGenerationModelProvider,
+            engineFactory = null,
+            outputStore = EncryptedGeneratedImageStore(
+                context = applicationContext,
+                cryptoProvider = localAiCryptoProvider
+            )
+        )
+    }
+
     val modelManager: ModelManager by lazy {
         ModelManager(
             profiler = deviceCapabilityProfiler,
@@ -521,6 +549,44 @@ class AppContainer(
         return provider.migrateLegacyEncryptedFiles(targets)
     }
 
+    /**
+     * Non-blocking startup migration (MEDIUM-03). Checks file existence on disk first so users
+     * without a legacy `.key` file incur ZERO Local AI initialization overhead at Cold Start.
+     */
+    suspend fun migrateLegacyLocalAiEncryptionIfPresentAsync(): CryptoMigrationResult? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!AndroidKeystoreCryptoProvider.hasLegacyFallbackKeyFile(applicationContext)) {
+                return@withContext null
+            }
+            val result = migrateLegacyLocalAiEncryptionIfPresent()
+            if (result != null) {
+                com.hadafmand.app.core.localai.LocalAiSafeLogger.info(
+                    component = "AppContainer",
+                    event = "legacy_local_ai_crypto_migration",
+                    metadata = mapOf(
+                        "migrated" to result.migratedCount,
+                        "skipped" to result.skippedAlreadyKeystoreCount,
+                        "failed" to result.failedCount,
+                        "legacyKeyDeleted" to result.legacyKeyDeleted
+                    )
+                )
+            }
+            result
+        }
+
+    /**
+     * Non-blocking orphan cleanup for Local AI encrypted attachments (LOW-04).
+     * Skips initialization completely if no encrypted attachment files exist on disk.
+     */
+    suspend fun pruneOrphanLocalAiAttachmentsIfPresentAsync(): Int =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val attDir = java.io.File(applicationContext.filesDir, "local_ai/attachments")
+            val hasFiles = attDir.isDirectory && (attDir.listFiles()?.any { it.isFile } == true)
+            if (!hasFiles) return@withContext 0
+            val referenced = conversationRepository.collectAllReferencedAttachmentPaths() ?: return@withContext 0
+            localAiAttachmentVault.pruneOrphanAttachments(referenced)
+        }
+
     private val holidayPackInitLock = Any()
 
     @Volatile
@@ -621,6 +687,8 @@ class AppContainer(
                     runCatching { backupArchiveManager.reconcileInterruptedRestoreOnStartup() }
                     runCatching { attachmentStorageManager.runIdempotentGarbageCollection() }
                     runCatching { reminderScheduler.reconcileRemindersOnStartup() }
+                    runCatching { migrateLegacyLocalAiEncryptionIfPresentAsync() }
+                    runCatching { pruneOrphanLocalAiAttachmentsIfPresentAsync() }
                 } catch (ce: CancellationException) {
                     throw ce
                 }

@@ -540,6 +540,42 @@ class AcademicRepository(
         }
     }
 
+    /** Reads the live row and patches only fields owned by the general editor in one transaction. */
+    suspend fun editAssignmentDetails(
+        id: Long,
+        subjectId: Long?,
+        subjectNameSnapshot: String?,
+        title: String,
+        description: String?,
+        dueDateJalali: Int,
+        priority: AssignmentPriority,
+        estimatedMinutes: Int?
+    ): Pair<AssignmentEntity, AssignmentEntity> = database.withTransaction {
+        val before = assignmentDao.getAssignmentById(id)
+            ?: throw IllegalArgumentException("تکلیف موردنظر یافت نشد.")
+        val after = updateAssignment(before.copy(
+            subjectId = subjectId,
+            subjectNameSnapshot = subjectNameSnapshot?.trim()?.takeIf { it.isNotEmpty() }
+                ?: before.subjectNameSnapshot,
+            title = title,
+            description = description,
+            dueDateJalali = dueDateJalali,
+            priority = priority,
+            estimatedMinutes = estimatedMinutes
+        ))
+        before to after
+    }
+
+    /** The predicate and DELETE share Room's transaction; no stale read can authorize deletion. */
+    suspend fun deleteAssignmentIfUnchanged(
+        id: Long,
+        matchesSnapshot: (AssignmentEntity) -> Boolean
+    ): Boolean = database.withTransaction {
+        val live = assignmentDao.getAssignmentById(id) ?: return@withTransaction false
+        if (!matchesSnapshot(live)) return@withTransaction false
+        assignmentDao.deleteAssignmentById(id) > 0
+    }
+
     suspend fun deleteAssignment(id: Long): Boolean = database.withTransaction {
         assignmentDao.deleteAssignmentById(id) > 0
     }
@@ -651,6 +687,40 @@ class AcademicRepository(
         ) > 0
     }
 
+    suspend fun editExamDetails(
+        id: Long,
+        subjectId: Long?,
+        subjectNameSnapshot: String?,
+        title: String,
+        syllabusNotes: String?,
+        examDateJalali: Int,
+        durationMinutes: Int?,
+        examType: ExamType
+    ): Pair<ExamEntity, ExamEntity> = database.withTransaction {
+        val before = examDao.getExamById(id)
+            ?: throw IllegalArgumentException("امتحان موردنظر یافت نشد.")
+        val after = updateExam(before.copy(
+            subjectId = subjectId,
+            subjectNameSnapshot = subjectNameSnapshot?.trim()?.takeIf { it.isNotEmpty() }
+                ?: before.subjectNameSnapshot,
+            title = title,
+            syllabusNotes = syllabusNotes,
+            examDateJalali = examDateJalali,
+            durationMinutes = durationMinutes,
+            examType = examType
+        ))
+        before to after
+    }
+
+    suspend fun deleteExamIfUnchanged(
+        id: Long,
+        matchesSnapshot: (ExamEntity) -> Boolean
+    ): Boolean = database.withTransaction {
+        val live = examDao.getExamById(id) ?: return@withTransaction false
+        if (!matchesSnapshot(live)) return@withTransaction false
+        examDao.deleteExamById(id) > 0
+    }
+
     suspend fun deleteExam(id: Long): Boolean = database.withTransaction {
         examDao.deleteExamById(id) > 0
     }
@@ -712,6 +782,15 @@ class AcademicRepository(
         JalaliDateIntValidator.requireValid(session.sessionDateJalali, calendarEngine)
         studySessionDao.updateStudySession(session)
         return session
+    }
+
+    suspend fun deleteStudySessionIfUnchanged(
+        id: Long,
+        matchesSnapshot: (StudySessionEntity) -> Boolean
+    ): Boolean = database.withTransaction {
+        val live = studySessionDao.getStudySessionById(id) ?: return@withTransaction false
+        if (!matchesSnapshot(live)) return@withTransaction false
+        studySessionDao.deleteStudySessionById(id) > 0
     }
 
     suspend fun deleteStudySession(id: Long): Boolean =

@@ -139,6 +139,25 @@ class ManageAssignmentsAndExamsUseCase(
         return created
     }
 
+    suspend fun updateAssignmentDetails(
+        existingId: Long,
+        input: AssignmentDetailsInput,
+        actorSource: AuditActorSource = AuditActorSource.USER_UI
+    ): AssignmentEntity {
+        require(input.title.trim().isNotEmpty()) { "عنوان تکلیف نمی‌تواند خالی باشد." }
+        JalaliDateIntValidator.requireValid(input.dueDateJalali, calendarEngine)
+        val (before, after) = academicRepository.editAssignmentDetails(
+            existingId, input.subjectId, input.subjectNameSnapshot, input.title,
+            input.description, input.dueDateJalali, input.priority, input.estimatedMinutes
+        )
+        auditStore?.record(
+            operationType = "UPDATE_ASSIGNMENT", entityType = "ASSIGNMENT", entityId = after.id,
+            summaryFa = "ویرایش تکلیف «${after.title}»", beforeStateJson = serializeAssignment(before),
+            afterStateJson = serializeAssignment(after), actorSource = actorSource
+        )
+        return after
+    }
+
     suspend fun updateAssignment(
         existingId: Long,
         input: AssignmentInput,
@@ -261,6 +280,25 @@ class ManageAssignmentsAndExamsUseCase(
         return created
     }
 
+    suspend fun updateExamDetails(
+        existingId: Long,
+        input: ExamDetailsInput,
+        actorSource: AuditActorSource = AuditActorSource.USER_UI
+    ): ExamEntity {
+        require(input.title.trim().isNotEmpty()) { "عنوان امتحان نمی‌تواند خالی باشد." }
+        JalaliDateIntValidator.requireValid(input.examDateJalali, calendarEngine)
+        val (before, after) = academicRepository.editExamDetails(
+            existingId, input.subjectId, input.subjectNameSnapshot, input.title,
+            input.syllabusNotes, input.examDateJalali, input.durationMinutes, input.examType
+        )
+        auditStore?.record(
+            operationType = "UPDATE_EXAM", entityType = "EXAM", entityId = after.id,
+            summaryFa = "ویرایش امتحان «${after.title}»", beforeStateJson = serializeExam(before),
+            afterStateJson = serializeExam(after), actorSource = actorSource
+        )
+        return after
+    }
+
     suspend fun updateExam(
         existingId: Long,
         input: ExamInput,
@@ -347,12 +385,9 @@ class ManageAssignmentsAndExamsUseCase(
 
     companion object {
         fun serializeAssignment(a: AssignmentEntity): String =
-            """{"id":${a.id},"subjectId":${a.subjectId},"subjectNameSnapshot":${quote(a.subjectNameSnapshot)},"title":${quote(a.title)},"dueDateJalali":${a.dueDateJalali},"priority":${quote(a.priority.name)},"status":${quote(a.status.name)},"estimatedMinutes":${a.estimatedMinutes}}"""
+            com.hadafmand.app.domain.assistant.AcademicUndoSnapshots.assignment(a)
 
         fun serializeExam(e: ExamEntity): String =
-            """{"id":${e.id},"subjectId":${e.subjectId},"subjectNameSnapshot":${quote(e.subjectNameSnapshot)},"title":${quote(e.title)},"examDateJalali":${e.examDateJalali},"examType":${quote(e.examType.name)},"scoreObtained":${e.scoreObtained},"maxScore":${e.maxScore}}"""
-
-        private fun quote(s: String): String =
-            "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+            com.hadafmand.app.domain.assistant.AcademicUndoSnapshots.exam(e)
     }
 }

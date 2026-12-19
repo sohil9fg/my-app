@@ -33,6 +33,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.hadafmand.app.core.storage.BoundedStreamReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
@@ -434,9 +437,16 @@ class SmartHubViewModel(
 
     fun importResearchPackFromUri(context: Context, uri: Uri) {
         runAction(successMessage = "بسته پژوهشی وارد و ذخیره شد.") {
-            val raw = context.applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                String(input.readBytes(), StandardCharsets.UTF_8)
-            } ?: throw IllegalStateException("امکان خواندن فایل بسته پژوهشی وجود ندارد.")
+            val raw = withContext(Dispatchers.IO) {
+                context.applicationContext.contentResolver.openInputStream(uri)?.use { input ->
+                    val bytes = BoundedStreamReader.readBytesBounded(
+                        input = input,
+                        maxBytes = 5L * 1024L * 1024L,
+                        limitExceededMessageFa = "حجم فایل بسته پژوهشی بیش از سقف مجاز (۵ مگابایت) است."
+                    )
+                    String(bytes, StandardCharsets.UTF_8)
+                } ?: throw IllegalStateException("امکان خواندن فایل بسته پژوهشی وجود ندارد.")
+            }
             researchUseCase.importPortablePackJson(raw)
         }
     }

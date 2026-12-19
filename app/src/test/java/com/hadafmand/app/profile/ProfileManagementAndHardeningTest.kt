@@ -154,6 +154,7 @@ class ProfileManagementAndHardeningTest {
         }
         return Room.databaseBuilder(context, HadafmandDatabase::class.java, dbName)
             .setJournalMode(androidx.room.RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .allowMainThreadQueries()
             .addMigrations(*HadafmandMigrations.ALL_MIGRATIONS)
             .addCallback(
                 HadafmandDatabase.createInitialSeedCallback(
@@ -161,7 +162,6 @@ class ProfileManagementAndHardeningTest {
                     generationIdProvider = { "gen-p3c-test" }
                 )
             )
-            .allowMainThreadQueries()
             .build()
     }
 

@@ -156,6 +156,22 @@ class CalendarOverlayStore(
         }
     }
 
+    /** Uses the same lock as add/restore/delete, so a changed overlay cannot be undone by a stale snapshot. */
+    suspend fun removeOverlayIfUnchanged(expected: CalendarDayOverlay): Boolean = withContext(ioDispatcher) {
+        mutex.withLock {
+            if (!loaded) {
+                overlaysFlow.value = readFromDiskLocked()
+                loaded = true
+            }
+            val current = overlaysFlow.value
+            if (current.singleOrNull { it.id == expected.id } != expected) return@withLock false
+            val updated = current.filterNot { it.id == expected.id }
+            writeToDiskAtomicallyLocked(updated)
+            overlaysFlow.value = updated
+            true
+        }
+    }
+
     suspend fun replaceAllOverlaysForRestore(overlays: List<CalendarDayOverlay>) = withContext(ioDispatcher) {
         mutex.withLock {
             val validated = overlays.map { item ->

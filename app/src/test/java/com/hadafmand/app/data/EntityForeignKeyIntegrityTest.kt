@@ -1,5 +1,7 @@
 package com.hadafmand.app.data
 
+import com.hadafmand.app.RoomTestIoRule
+import org.junit.Rule
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
@@ -32,6 +34,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class EntityForeignKeyIntegrityTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var database: HadafmandDatabase
 
@@ -47,7 +51,6 @@ class EntityForeignKeyIntegrityTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         database = Room.inMemoryDatabaseBuilder(context, HadafmandDatabase::class.java)
             .addCallback(HadafmandDatabase.createInitialSeedCallback())
-            .allowMainThreadQueries()
             .build()
     }
 

@@ -9,7 +9,10 @@ import com.hadafmand.app.core.backup.BackupArchiveManager
 import com.hadafmand.app.core.backup.BackupPreview
 import com.hadafmand.app.core.storage.AttachmentStorageManager
 import com.hadafmand.app.core.work.ReminderScheduler
+import com.hadafmand.app.core.storage.BoundedStreamReader
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,10 +48,12 @@ class BackupViewModel(
             _uiState.update { it.copy(isBusy = true, statusMessageFa = null, errorMessageFa = null) }
             try {
                 val encrypted = backupArchiveManager.exportEncryptedBackup(passphrase = passChars)
-                context.applicationContext.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(encrypted)
-                    out.flush()
-                } ?: throw IllegalStateException("امکان ذخیره فایل پشتیبان در مسیر انتخاب‌شده وجود ندارد.")
+                withContext(Dispatchers.IO) {
+                    context.applicationContext.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(encrypted)
+                        out.flush()
+                    } ?: throw IllegalStateException("امکان ذخیره فایل پشتیبان در مسیر انتخاب‌شده وجود ندارد.")
+                }
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -75,9 +80,15 @@ class BackupViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, statusMessageFa = null, errorMessageFa = null) }
             try {
-                val bytes = context.applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                    input.readBytes()
-                } ?: throw IllegalStateException("امکان خواندن فایل پشتیبان وجود ندارد.")
+                val bytes = withContext(Dispatchers.IO) {
+                    context.applicationContext.contentResolver.openInputStream(uri)?.use { input ->
+                        BoundedStreamReader.readBytesBounded(
+                            input = input,
+                            maxBytes = 128L * 1024L * 1024L,
+                            limitExceededMessageFa = "حجم فایل پشتیبان بیش از سقف امن مجاز (۱۲۸ مگابایت) است."
+                        )
+                    } ?: throw IllegalStateException("امکان خواندن فایل پشتیبان وجود ندارد.")
+                }
                 val preview = backupArchiveManager.inspectBackup(bytes, passChars.copyOf())
                 clearStagedRestore()
                 stagedEncryptedBytes = bytes

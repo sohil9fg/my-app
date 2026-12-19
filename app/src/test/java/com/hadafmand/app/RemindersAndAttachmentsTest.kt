@@ -1,5 +1,6 @@
 package com.hadafmand.app
 
+import org.junit.Rule
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -38,6 +39,8 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class RemindersAndAttachmentsTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var context: Context
     private lateinit var sandboxDir: File
@@ -65,7 +68,6 @@ class RemindersAndAttachmentsTest {
         )
         db = Room.inMemoryDatabaseBuilder(context, HadafmandDatabase::class.java)
             .addCallback(HadafmandDatabase.createInitialSeedCallback(nowUtcMillisProvider = { schoolClock.currentEpochUtcMillis() }))
-            .allowMainThreadQueries()
             .build()
         metadataRepo = MetadataRepository(db, db.systemMetadataDao(), db.studentProfileDao(), schoolClock)
         academicRepo = AcademicRepository(

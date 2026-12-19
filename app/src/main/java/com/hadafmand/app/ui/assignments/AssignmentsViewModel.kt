@@ -15,6 +15,8 @@ import com.hadafmand.app.data.local.entity.ExamType
 import com.hadafmand.app.data.local.entity.SubjectEntity
 import com.hadafmand.app.domain.assignments.AssignmentExamFilter
 import com.hadafmand.app.domain.assignments.AssignmentInput
+import com.hadafmand.app.domain.assignments.AssignmentDetailsInput
+import com.hadafmand.app.domain.assignments.ExamDetailsInput
 import com.hadafmand.app.domain.assignments.AssignmentViewItem
 import com.hadafmand.app.domain.assignments.ExamInput
 import com.hadafmand.app.domain.assignments.ExamViewItem
@@ -163,7 +165,15 @@ class AssignmentsViewModel(
             if (editingId == null) {
                 useCase.createAssignment(input)
             } else {
-                useCase.updateAssignment(editingId, input)
+                useCase.updateAssignmentDetails(editingId, AssignmentDetailsInput(
+                    subjectId = subjectId,
+                    subjectNameSnapshot = subjectNameSnapshot,
+                    title = title,
+                    description = input.description,
+                    dueDateJalali = dueDateInt,
+                    priority = priority,
+                    estimatedMinutes = estimatedMinutes
+                ))
             }
         }
     }
@@ -182,6 +192,26 @@ class AssignmentsViewModel(
             }
         ) {
             useCase.updateAssignmentStatus(item.entity.id, nextStatus)
+        }
+    }
+
+    fun recordAssignmentActualMinutes(
+        assignmentId: Long,
+        status: AssignmentStatus,
+        actualMinutes: Int?
+    ) {
+        runAction(
+            successMessage = if (actualMinutes != null) {
+                "زمان واقعی مطالعه ($actualMinutes دقیقه) ثبت شد."
+            } else {
+                "وضعیت تکلیف به‌روزرسانی شد."
+            }
+        ) {
+            useCase.updateAssignmentStatus(
+                assignmentId = assignmentId,
+                newStatus = status,
+                actualMinutes = actualMinutes
+            )
         }
     }
 
@@ -217,7 +247,15 @@ class AssignmentsViewModel(
             if (editingId == null) {
                 useCase.createExam(input)
             } else {
-                useCase.updateExam(editingId, input)
+                useCase.updateExamDetails(editingId, ExamDetailsInput(
+                    subjectId = subjectId,
+                    subjectNameSnapshot = subjectNameSnapshot,
+                    title = title,
+                    syllabusNotes = input.syllabusNotes,
+                    examDateJalali = examDateInt,
+                    durationMinutes = durationMinutes,
+                    examType = examType
+                ))
             }
         }
     }

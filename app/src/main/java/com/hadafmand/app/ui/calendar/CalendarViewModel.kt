@@ -11,6 +11,10 @@ import com.hadafmand.app.core.holidays.CalendarHolidayLayer
 import com.hadafmand.app.core.holidays.HolidayPackDiffReport
 import com.hadafmand.app.core.holidays.MonthlyCalendarCheckManager
 import com.hadafmand.app.core.holidays.MonthlyCalendarCheckSettings
+import com.hadafmand.app.core.prayer.DailyIslamicPrayerTimes
+import com.hadafmand.app.core.prayer.IranianCity
+import com.hadafmand.app.core.prayer.IslamicPrayerTimesEngine
+import com.hadafmand.app.core.prayer.IslamicPrayerTimesRepository
 import com.hadafmand.app.domain.calendar.CalendarDayDetail
 import com.hadafmand.app.domain.calendar.JalaliMonthGrid
 import com.hadafmand.app.domain.calendar.ManageCalendarUseCase
@@ -23,6 +27,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.hadafmand.app.core.storage.BoundedStreamReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 
 enum class CalendarViewMode {
@@ -39,6 +46,9 @@ data class CalendarUiState(
     val selectedDayDetail: CalendarDayDetail? = null,
     val monthlyCheckSettings: MonthlyCalendarCheckSettings = MonthlyCalendarCheckSettings(),
     val pendingDiffReport: HolidayPackDiffReport? = null,
+    val selectedPrayerCity: IranianCity = IslamicPrayerTimesEngine.DEFAULT_CITY,
+    val selectedDayPrayerTimes: DailyIslamicPrayerTimes? = null,
+    val monthlyPrayerTimes: List<DailyIslamicPrayerTimes> = emptyList(),
     val isBusy: Boolean = false,
     val statusMessageFa: String? = null,
     val errorMessageFa: String? = null
@@ -49,7 +59,8 @@ class CalendarViewModel(
     private val manageCalendarUseCase: ManageCalendarUseCase,
     private val monthlyCalendarCheckManager: MonthlyCalendarCheckManager,
     private val calendarEngine: JalaliCalendarEngine,
-    private val schoolClock: SchoolClock
+    private val schoolClock: SchoolClock,
+    private val prayerTimesRepository: IslamicPrayerTimesRepository? = null
 ) : ViewModel() {
 
     private val initialToday = schoolClock.todayJalaliDate()
@@ -85,7 +96,34 @@ class CalendarViewModel(
         errorMessageFlow
     ) { busy, status, err -> Triple(busy, status, err) }
 
-    val uiState: StateFlow<CalendarUiState> = combine(
+    private val prayerCityFlow = prayerTimesRepository?.selectedCityFlow
+        ?: kotlinx.coroutines.flow.flowOf(IslamicPrayerTimesEngine.DEFAULT_CITY)
+    private val prayerCacheVersionFlow = prayerTimesRepository?.cacheVersionFlow
+        ?: kotlinx.coroutines.flow.flowOf(0L)
+
+    private val prayerBundleFlow = combine(
+        yearMonthFlow,
+        selectedDateFlow,
+        prayerCityFlow,
+        prayerCacheVersionFlow
+    ) { yearMonth, selectedDateInt, city, _ ->
+        withContext(Dispatchers.IO) {
+            val tzId = schoolClock.currentTimeZoneId()
+            val selectedPrayer = prayerTimesRepository?.getPrayerTimesForJalaliDate(selectedDateInt, city, tzId)
+                ?: IslamicPrayerTimesEngine.calculateForJalaliDate(selectedDateInt, city, calendarEngine, tzId)
+            val monthStart = calendarEngine.createValidatedDate(yearMonth.first, yearMonth.second, 1).toInt()
+            val monthDays = calendarEngine.daysInMonth(yearMonth.first, yearMonth.second)
+            val monthPrayerTimes = prayerTimesRepository?.getPrayerTimesForJalaliMonth(
+                year = yearMonth.first,
+                month = yearMonth.second,
+                city = city,
+                timeZoneId = tzId
+            ) ?: IslamicPrayerTimesEngine.calculateNextDays(monthStart, monthDays, city, calendarEngine, tzId)
+            Triple(city, selectedPrayer, monthPrayerTimes)
+        }
+    }
+
+    private val baseUiStateFlow = combine(
         metaFlow,
         monthGridFlow,
         selectedDayDetailFlow,
@@ -104,6 +142,17 @@ class CalendarViewModel(
             isBusy = busy,
             statusMessageFa = status,
             errorMessageFa = err
+        )
+    }
+
+    val uiState: StateFlow<CalendarUiState> = combine(
+        baseUiStateFlow,
+        prayerBundleFlow
+    ) { base, (city, selectedPrayer, monthPrayerTimes) ->
+        base.copy(
+            selectedPrayerCity = city,
+            selectedDayPrayerTimes = selectedPrayer,
+            monthlyPrayerTimes = monthPrayerTimes
         )
     }.stateIn(
         scope = viewModelScope,
@@ -194,11 +243,16 @@ class CalendarViewModel(
 
     fun previewOfficialHolidayPackFromUri(context: Context, uri: Uri) {
         runAction(successMessage = "بسته تقویم رسمی بررسی شد؛ لطفاً تغییرات را تأیید یا رد کنید.") {
-            val rawJson = context.applicationContext.contentResolver.openInputStream(uri)?.use { stream ->
-                val bytes = stream.readBytes()
-                require(bytes.size <= 5 * 1024 * 1024) { "حجم فایل بسته تقویم بیش از حد مجاز است." }
-                String(bytes, StandardCharsets.UTF_8)
-            } ?: throw IllegalArgumentException("امکان خواندن فایل انتخاب‌شده وجود ندارد.")
+            val rawJson = withContext(Dispatchers.IO) {
+                context.applicationContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    val bytes = BoundedStreamReader.readBytesBounded(
+                        input = stream,
+                        maxBytes = 5L * 1024L * 1024L,
+                        limitExceededMessageFa = "حجم فایل بسته تقویم بیش از حد مجاز است."
+                    )
+                    String(bytes, StandardCharsets.UTF_8)
+                } ?: throw IllegalArgumentException("امکان خواندن فایل انتخاب‌شده وجود ندارد.")
+            }
             monthlyCalendarCheckManager.evaluateCandidatePackJson(rawJson)
         }
     }
@@ -211,6 +265,28 @@ class CalendarViewModel(
 
     fun dismissPendingHolidayPack() {
         monthlyCalendarCheckManager.dismissPendingCandidate()
+    }
+
+    fun selectPrayerCity(cityId: String) {
+        val repo = prayerTimesRepository ?: return
+        runAction(successMessage = "شهر اوقات شرعی به «${IslamicPrayerTimesEngine.findCityById(cityId).nameFa}» تغییر یافت.") {
+            repo.setSelectedCity(cityId)
+        }
+    }
+
+    fun syncDisplayedMonthPrayerTimesFromApi() {
+        val repo = prayerTimesRepository ?: return
+        runAction(successMessage = "") {
+            val city = repo.getSelectedCity()
+            val (year, month) = yearMonthFlow.value
+            val count = repo.syncJalaliMonthFromAlAdhanApi(year, month, city)
+            val daysInMonth = calendarEngine.daysInMonth(year, month)
+            statusMessageFlow.value = if (count == daysInMonth) {
+                "اوقات شرعی همهٔ $count روز این ماه از AlAdhan دریافت و برای استفاده آفلاین ذخیره شد."
+            } else {
+                "$count روز از $daysInMonth روز این ماه همگام شد؛ روزهای دیگر با محاسبه آفلاین نمایش داده می‌شوند."
+            }
+        }
     }
 
     fun dismissMessages() {
@@ -243,7 +319,8 @@ class CalendarViewModel(
             manageCalendarUseCase: ManageCalendarUseCase,
             monthlyCalendarCheckManager: MonthlyCalendarCheckManager,
             calendarEngine: JalaliCalendarEngine,
-            schoolClock: SchoolClock
+            schoolClock: SchoolClock,
+            prayerTimesRepository: IslamicPrayerTimesRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -251,7 +328,8 @@ class CalendarViewModel(
                     manageCalendarUseCase = manageCalendarUseCase,
                     monthlyCalendarCheckManager = monthlyCalendarCheckManager,
                     calendarEngine = calendarEngine,
-                    schoolClock = schoolClock
+                    schoolClock = schoolClock,
+                    prayerTimesRepository = prayerTimesRepository
                 ) as T
             }
         }

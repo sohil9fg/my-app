@@ -2,6 +2,7 @@ package com.hadafmand.app.core.localai.runtime
 
 import android.content.ComponentCallbacks2
 import com.hadafmand.app.core.localai.LocalAiSafeLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,13 +28,18 @@ class ModelLifecycleManager(
 
     @Suppress("DEPRECATION")
     fun onTrimMemory(level: Int) {
+        // MEDIUM-06: TRIM_MEMORY_UI_HIDDEN fires whenever an external picker (Photo Picker / SAF)
+        // covers the Activity; delegate to the 60s background grace timer instead of immediate unload.
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            onAppBackgrounded()
+            return
+        }
         val shouldUnload = when (level) {
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
             ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
             ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            ComponentCallbacks2.TRIM_MEMORY_COMPLETE,
-            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> true
+            ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> true
             else -> false
         }
         if (shouldUnload && runtime.stateFlow.value.phase != RuntimePhase.UNLOADED) {
@@ -43,9 +49,7 @@ class ModelLifecycleManager(
                 event = "trim_memory_unload",
                 metadata = mapOf("level" to level)
             )
-            scope.launch {
-                runtime.unloadModel("trim_memory_$level")
-            }
+            launchUnload("trim_memory_$level")
         }
     }
 
@@ -55,9 +59,7 @@ class ModelLifecycleManager(
             component = "ModelLifecycleManager",
             event = "low_memory_unload"
         )
-        scope.launch {
-            runtime.unloadModel("on_low_memory")
-        }
+        launchUnload("on_low_memory")
     }
 
     /**
@@ -78,8 +80,8 @@ class ModelLifecycleManager(
                 if (backgroundUnloadGraceMs > 0L) {
                     delay(backgroundUnloadGraceMs)
                 }
-                if (runtime.stateFlow.value.phase != RuntimePhase.UNLOADED) {
-                    runtime.unloadModel("app_backgrounded")
+                if (!runtime.isFullyUnloaded) {
+                    unloadAndLog("app_backgrounded")
                 }
             }
         }
@@ -100,8 +102,32 @@ class ModelLifecycleManager(
 
     suspend fun unloadForModelSwitchOrDelete(modelId: String) {
         cancelPendingBackgroundUnload()
-        if (runtime.stateFlow.value.loadedModelId == modelId || runtime.stateFlow.value.phase != RuntimePhase.UNLOADED) {
-            runtime.unloadModel("model_switch_or_delete")
+        if (!runtime.isFullyUnloaded) {
+            runtime.unloadModel("model_switch_or_delete:$modelId")
+        }
+        if (!runtime.isFullyUnloaded) {
+            throw IllegalStateException("Runtime هنوز به‌طور کامل تخلیه نشده است؛ مدل جدید بارگذاری نشد.")
+        }
+    }
+
+    private fun launchUnload(reason: String) {
+        scope.launch {
+            unloadAndLog(reason)
+        }
+    }
+
+    private suspend fun unloadAndLog(reason: String) {
+        try {
+            runtime.unloadModel(reason)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (error: Exception) {
+            LocalAiSafeLogger.error(
+                component = "ModelLifecycleManager",
+                event = "runtime_unload_failed",
+                throwable = error,
+                metadata = mapOf("reason" to reason)
+            )
         }
     }
 

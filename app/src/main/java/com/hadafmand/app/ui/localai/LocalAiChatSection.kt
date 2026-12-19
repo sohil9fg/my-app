@@ -69,6 +69,7 @@ import com.hadafmand.app.core.localai.storage.AiMessageStatus
 
 data class LocalAiChatCallbacks(
     val onSendMessage: (String) -> Unit,
+    val onConsumePreservedDraft: () -> Unit = {},
     val onStopGeneration: () -> Unit,
     val onRetryLastMessage: () -> Unit,
     val onNewConversation: () -> Unit,
@@ -82,7 +83,11 @@ data class LocalAiChatCallbacks(
     val onCancelToolAction: () -> Unit,
     val onUndoToolAction: () -> Unit,
     val onDismissNotices: () -> Unit,
-    val onOpenModelManager: () -> Unit
+    val onOpenModelManager: () -> Unit,
+    val onDownloadStarterModel: () -> Unit = {},
+    val onDismissStarterOffer: () -> Unit = {},
+    val onPauseStarterDownload: () -> Unit = {},
+    val onCancelStarterDownload: () -> Unit = {}
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -94,6 +99,13 @@ fun LocalAiChatSection(
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
+    val preservedDraftText = uiState.session.preservedDraftText
+    androidx.compose.runtime.LaunchedEffect(preservedDraftText) {
+        if (!preservedDraftText.isNullOrEmpty() && inputText.isBlank()) {
+            inputText = preservedDraftText
+            callbacks.onConsumePreservedDraft()
+        }
+    }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showVisionUnavailableDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<AiConversationSummary?>(null) }
@@ -118,6 +130,12 @@ fun LocalAiChatSection(
     val activeModel = uiState.modelState?.activeInstalledModel
     val supportsVision = uiState.modelState?.activeModelSupportsVision == true
     val activeConv = uiState.session.activeConversation
+
+    LaunchedEffect(uiState.showVisionModelManagementPrompt) {
+        if (uiState.showVisionModelManagementPrompt) {
+            showVisionUnavailableDialog = true
+        }
+    }
 
     Column(
         modifier = modifier
@@ -163,7 +181,8 @@ fun LocalAiChatSection(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = activeModel?.displayNameFa ?: "هیچ مدل محلی نصب نشده است",
+                                text = activeModel?.displayNameFa ?: if (uiState.modelState?.installedModels?.isNotEmpty() == true)
+                                    "مدل نصب‌شده در وضعیت فعلی قابل اجرا نیست" else "هیچ مدل محلی نصب نشده است",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -199,6 +218,91 @@ fun LocalAiChatSection(
 
                 if (uiState.runtime.phase == RuntimePhase.LOADING) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("local_ai_image_generation_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Image,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "تولید تصویر آفلاین",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
+                Text(
+                    text = uiState.imageGenerationAvailability.messageFa,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Text(
+                    text = "مدل‌های Vision موجود فقط تصویر را تحلیل می‌کنند؛ تولید تصویر تا تأیید مدل و موتور محلی فعال نمی‌شود. در صورت فعال‌سازی، خروجی فقط رمزگذاری‌شده در حافظهٔ خصوصی برنامه ذخیره خواهد شد.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                TextButton(
+                    onClick = callbacks.onOpenModelManager,
+                    modifier = Modifier.testTag("local_ai_image_generation_models_button")
+                ) {
+                    Text("مشاهدهٔ مدل‌های محلی")
+                }
+            }
+        }
+
+        val starterState = uiState.modelState
+        if (starterState != null && starterState.installedModels.isEmpty() && !starterState.preferences.starterOfferDismissed) {
+            val starterId = com.hadafmand.app.core.localai.model.ModelCatalog.QWEN3_0_6B_INT4.id
+            val evaluation = starterState.selectionDecision.evaluations.firstOrNull { it.spec.id == starterId }
+            val progress = starterState.downloadProgressByModelId[starterId]
+            val activeDownload = progress?.status in setOf(
+                com.hadafmand.app.core.localai.model.ModelDownloadStatus.DOWNLOADING,
+                com.hadafmand.app.core.localai.model.ModelDownloadStatus.RETRYING,
+                com.hadafmand.app.core.localai.model.ModelDownloadStatus.VALIDATING,
+                com.hadafmand.app.core.localai.model.ModelDownloadStatus.INSTALLING)
+            Card(modifier = Modifier.fillMaxWidth().testTag("local_ai_starter_offer")) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("شروع گفت‌وگوی سبک و محلی", style = MaterialTheme.typography.titleSmall)
+                    Text("مدل Qwen3 INT4 حدود ۳۴۵ مگابایت دریافت می‌کند؛ پس از نصب، گفت‌وگو بدون اینترنت انجام می‌شود. کیفیت و مصرف حافظه در هدفمند روی گوشی واقعی هنوز تأیید نشده است.", style = MaterialTheme.typography.bodySmall)
+                    Text("منبع: ${starterState.preferences.preferredDownloadSource.labelFa}؛ فقط Wi-Fi: ${if (starterState.preferences.wifiOnlyDownloads) "روشن" else "خاموش"}", style = MaterialTheme.typography.bodySmall)
+                    if (evaluation?.isRunnable != true) {
+                        Text(evaluation?.blockingReasonsFa?.firstOrNull() ?: "این گوشی در وضعیت فعلی برای بارگذاری مدل آغازین مناسب نیست.", color = MaterialTheme.colorScheme.error)
+                    }
+                    progress?.let {
+                        Text(it.messageFa.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(progress = { it.fraction }, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (progress?.status == com.hadafmand.app.core.localai.model.ModelDownloadStatus.INSTALLING) {
+                        Text("در حال ثبت امن نصب…", style = MaterialTheme.typography.bodySmall)
+                    } else if (activeDownload) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = callbacks.onPauseStarterDownload) { Text("توقف موقت") }
+                            TextButton(onClick = callbacks.onCancelStarterDownload) { Text("لغو دریافت") }
+                        }
+                    } else {
+                        Button(onClick = callbacks.onDownloadStarterModel, enabled = evaluation?.isRunnable == true,
+                            modifier = Modifier.testTag("local_ai_starter_consent")) {
+                            Text(if (progress != null) "ادامه با رضایت من" else "موافقم؛ دریافت مدل سبک")
+                        }
+                        TextButton(onClick = callbacks.onDismissStarterOffer) { Text("بعداً") }
+                    }
+                    TextButton(onClick = callbacks.onOpenModelManager) { Text("تنظیم شبکه، منبع و سایر مدل‌ها") }
                 }
             }
         }
@@ -542,13 +646,9 @@ fun LocalAiChatSection(
                         }
                         IconButton(
                             onClick = {
-                                if (supportsVision) {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                } else {
-                                    showVisionUnavailableDialog = true
-                                }
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
                             },
                             enabled = !uiState.session.isGenerating && !uiState.isPreparingAttachment,
                             modifier = Modifier
@@ -557,16 +657,8 @@ fun LocalAiChatSection(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Image,
-                                contentDescription = if (supportsVision) {
-                                    "پیوست تصویر برای تحلیل چندوجهی"
-                                } else {
-                                    "تحلیل تصویر نیازمند مدل چندوجهی است"
-                                },
-                                tint = if (supportsVision) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                }
+                                contentDescription = "پیوست تصویر برای تحلیل محلی؛ سازگاری مدل Vision بررسی می‌شود",
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -702,13 +794,16 @@ fun LocalAiChatSection(
     }
 
     if (showVisionUnavailableDialog) {
-        val explanationFa = if (activeModel == null) {
-            "هنوز هیچ مدل محلی نصب نشده است. برای ارسال و تحلیل آفلاین تصویر، ابتدا باید یک مدل چندوجهی (مانند Gemma 4 E2B) را در صفحه مدیریت مدل‌ها نصب یا وارد کنید."
+        val explanationFa = uiState.attachmentErrorFa?.takeIf { it.isNotBlank() } ?: if (activeModel == null) {
+            "هنوز مدل Vision سازگار نصب نشده است. برای تحلیل آفلاین تصویر، SmolVLM2 500M یا Gemma 4 E2B را از صفحه مدیریت مدل‌ها نصب کنید."
         } else {
-            "مدل فعال فعلی («${activeModel.displayNameFa}») فقط متنی است و از تحلیل تصویر پشتیبانی نمی‌کند. برای تحلیل تصویر، ابتدا یک مدل چندوجهی (مانند Gemma 4 E2B) را از بخش مدیریت مدل‌ها نصب و فعال کنید."
+            "برای تحلیل تصویر، یک مدل چندوجهی سازگار مانند SmolVLM2 500M یا Gemma 4 E2B باید نصب و قابل اجرا باشد."
         }
         AlertDialog(
-            onDismissRequest = { showVisionUnavailableDialog = false },
+            onDismissRequest = {
+                showVisionUnavailableDialog = false
+                callbacks.onDismissNotices()
+            },
             modifier = Modifier.testTag("local_ai_vision_unavailable_dialog"),
             title = { Text("تحلیل تصویر در دسترس نیست") },
             text = { Text(explanationFa) },
@@ -716,6 +811,7 @@ fun LocalAiChatSection(
                 Button(
                     onClick = {
                         showVisionUnavailableDialog = false
+                        callbacks.onDismissNotices()
                         callbacks.onOpenModelManager()
                     },
                     modifier = Modifier.testTag("local_ai_vision_open_models_button")

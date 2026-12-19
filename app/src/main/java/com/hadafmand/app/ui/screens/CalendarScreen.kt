@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +66,7 @@ import com.hadafmand.app.R
 import com.hadafmand.app.core.calendar.JalaliDate
 import com.hadafmand.app.core.calendar.SchoolClock
 import com.hadafmand.app.core.holidays.CalendarHolidayLayer
+import com.hadafmand.app.core.prayer.IslamicPrayerTimesEngine
 import com.hadafmand.app.domain.calendar.ResolvedDayCalendarStatus
 import com.hadafmand.app.ui.calendar.CalendarUiState
 import com.hadafmand.app.ui.calendar.CalendarViewMode
@@ -79,7 +82,9 @@ data class CalendarCallbacks(
     val onPreviewHolidayPackUri: (Uri) -> Unit,
     val onApprovePendingHolidayPack: () -> Unit,
     val onDismissPendingHolidayPack: () -> Unit,
-    val onDismissMessages: () -> Unit
+    val onDismissMessages: () -> Unit,
+    val onSelectPrayerCity: (String) -> Unit = {},
+    val onSyncPrayerTimesApi: () -> Unit = {}
 )
 
 private val PERSIAN_MONTH_NAMES = listOf(
@@ -601,6 +606,120 @@ fun CalendarScreen(
             // Optional Monthly Calendar Check & Official Pack SAF Import with Diff/Approval
             if (calendarUiState != null && calendarCallbacks != null) {
                 item(key = "calendar_official_pack_controls") {
+                    var showMonthlyPrayerTimes by remember { mutableStateOf(false) }
+                    val prayer = calendarUiState.selectedDayPrayerTimes
+                    Card(
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("calendar_prayer_times_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "اوقات شرعی (اسلامی) — ${calendarUiState.selectedPrayerCity.nameFa}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (prayer != null) {
+                                Text(
+                                    text = prayer.source.labelFa,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(
+                                        "نماز صبح" to prayer.fajrTime,
+                                        "نماز ظهر" to prayer.dhuhrTime,
+                                        "نماز مغرب / شب" to prayer.maghribTime
+                                    ).forEach { (label, timeStr) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(label, style = MaterialTheme.typography.labelSmall)
+                                                Text(
+                                                    text = timeStr,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                IslamicPrayerTimesEngine.IRANIAN_CITIES.forEach { city ->
+                                    FilterChip(
+                                        selected = city.id == calendarUiState.selectedPrayerCity.id,
+                                        onClick = { calendarCallbacks.onSelectPrayerCity(city.id) },
+                                        label = { Text(city.nameFa) }
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showMonthlyPrayerTimes = !showMonthlyPrayerTimes },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (showMonthlyPrayerTimes) "بستن اوقات این ماه" else "اوقات شرعی این ماه")
+                                }
+                                OutlinedButton(
+                                    onClick = calendarCallbacks.onSyncPrayerTimesApi,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("به‌روزرسانی AlAdhan")
+                                }
+                            }
+                            if (showMonthlyPrayerTimes && calendarUiState.monthlyPrayerTimes.isNotEmpty()) {
+                                HorizontalDivider()
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    calendarUiState.monthlyPrayerTimes.forEach { day ->
+                                        val y = day.jalaliDateInt / 10000
+                                        val m = (day.jalaliDateInt / 100) % 100
+                                        val d = day.jalaliDateInt % 100
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "$y/$m/$d",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "صبح ${day.fajrTime}  |  ظهر ${day.dhuhrTime}  |  مغرب ${day.maghribTime}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Card(
                         shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -620,11 +739,17 @@ fun CalendarScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "بررسی ماهانه سبک (اختیاری، بدون جایگزینی خودکار)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "بررسی ماهانه سبک (اختیاری، بدون جایگزینی خودکار)",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Text(
+                                        text = "در این نسخه منبع آنلاین متصل نیست؛ برای به‌روزرسانی از ورود دستی فایل JSON استفاده کنید.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Switch(
                                     checked = calendarUiState.monthlyCheckSettings.isEnabled,
                                     onCheckedChange = calendarCallbacks.onSetMonthlyCheckEnabled,

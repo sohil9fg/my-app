@@ -9,6 +9,10 @@ import com.hadafmand.app.core.localai.profiler.DeviceCapabilityProfiler
 import com.hadafmand.app.core.localai.profiler.DeviceCapabilityReport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -55,6 +59,8 @@ class ModelManager(
 
     private val activeDownloadTasks = ConcurrentHashMap<String, Deferred<ModelInstallResult>>()
     private val directActiveDownloadIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var liveDownloadPreferences = LocalAiPreferences()
+    init { downloadScope.launch { preferencesRepository.preferencesFlow.collect { liveDownloadPreferences = it } } }
 
     fun activeDownloadModelIds(): Set<String> {
         val fromTasks = activeDownloadTasks.entries
@@ -63,13 +69,30 @@ class ModelManager(
         return (fromTasks + directActiveDownloadIds).toSet()
     }
 
+    private val cachedReportFlow = kotlinx.coroutines.flow.MutableStateFlow<com.hadafmand.app.core.localai.profiler.DeviceCapabilityReport?>(null)
+
+    suspend fun refreshDeviceProfile(): com.hadafmand.app.core.localai.profiler.DeviceCapabilityReport {
+        val fresh = profiler.profileDevice()
+        cachedReportFlow.value = fresh
+        return fresh
+    }
+
+    private suspend fun getOrComputeCachedReport(): com.hadafmand.app.core.localai.profiler.DeviceCapabilityReport {
+        return cachedReportFlow.value ?: refreshDeviceProfile()
+    }
+
+    /**
+     * Decouples device capability profiling from high-frequency download progress emissions (MEDIUM-02):
+     * `profileDevice()` is computed lazily once and refreshed on explicit events (initialize, mode switch,
+     * model resolution), never thousands of times during a large model download.
+     */
     fun observeModelState(): Flow<LocalAiModelState> {
-        return combine(
+        val baseStateFlow = combine(
             preferencesRepository.preferencesFlow,
             storageManager.installedModelsFlow,
-            downloader.progressFlow
-        ) { prefs, installed, downloads ->
-            val report = profiler.profileDevice()
+            cachedReportFlow
+        ) { prefs, installed, cachedReport ->
+            val report = cachedReport ?: getOrComputeCachedReport()
             val installedIds = installed.map { it.modelId }.toSet()
             val decision = selector.selectModel(
                 report = report,
@@ -77,15 +100,18 @@ class ModelManager(
                 manualModelId = prefs.manualModelId,
                 installedModelIds = installedIds
             )
-            val activeRecord = resolveActiveInstalledRecord(prefs, installed, decision)
+            val activeRecord = resolveActiveInstalledRecord(prefs, installed, decision, report)
             LocalAiModelState(
                 capabilityReport = report,
                 preferences = prefs,
                 selectionDecision = decision,
                 installedModels = installed,
                 activeInstalledModel = activeRecord,
-                downloadProgressByModelId = downloads
+                downloadProgressByModelId = emptyMap()
             )
+        }
+        return combine(baseStateFlow, downloader.progressFlow) { base, downloads ->
+            base.copy(downloadProgressByModelId = downloads)
         }
     }
 
@@ -113,7 +139,7 @@ class ModelManager(
 
         val prefs = preferencesRepository.currentPreferences()
         if (prefs.activeModelId != null && installed.none { it.modelId == prefs.activeModelId }) {
-            preferencesRepository.setActiveModelId(installed.firstOrNull()?.modelId)
+            updateActiveModelId(installed.firstOrNull()?.modelId)
         }
         return installed
     }
@@ -122,17 +148,125 @@ class ModelManager(
         val installed = storageManager.refreshRegistry()
         if (installed.isEmpty()) return null
         val prefs = preferencesRepository.currentPreferences()
-        val report = profiler.profileDevice()
+        val report = refreshDeviceProfile()
         val decision = selector.selectModel(
             report = report,
             mode = prefs.selectionMode,
             manualModelId = prefs.manualModelId,
             installedModelIds = installed.map { it.modelId }.toSet()
         )
-        val active = resolveActiveInstalledRecord(prefs, installed, decision) ?: return null
+        val active = resolveActiveInstalledRecord(prefs, installed, decision, report) ?: return null
         val file = storageManager.resolveModelFile(active) ?: return null
-        if (!file.exists() || !file.isFile) return null
+        if (!file.exists() || !file.isFile || !isInstalledRecordCompatible(active, report)) return null
         return active to file
+    }
+
+    suspend fun resolveModelForTask(task: ModelTask): Result<Pair<InstalledModelRecord, File>> {
+        try {
+            val installed = storageManager.refreshRegistry()
+            val prefs = preferencesRepository.currentPreferences()
+            val report = refreshDeviceProfile()
+            val installedIds = installed.map { it.modelId }.toSet()
+            val decision = selector.selectModel(
+                report = report,
+                mode = prefs.selectionMode,
+                manualModelId = prefs.manualModelId,
+                installedModelIds = installedIds
+            )
+            val active = resolveActiveInstalledRecord(prefs, installed, decision, report)
+            val catalogSpecs = catalogSpecsProvider()
+            val candidate = when (task) {
+                ModelTask.VISION_IMAGE_ANALYSIS -> {
+                    active?.takeIf { record ->
+                        val spec = catalogSpecs.firstOrNull { it.id == record.modelId }
+                        record.supportsVision &&
+                            spec?.supportsVision == true &&
+                            spec.canDirectDownload &&
+                            ModelTask.VISION_IMAGE_ANALYSIS in spec.supportedTasks &&
+                            isInstalledRecordCompatible(record, report)
+                    } ?: installed
+                        .asSequence()
+                        .filter { record -> record.supportsVision }
+                        .filter { record ->
+                            val spec = catalogSpecs.firstOrNull { it.id == record.modelId }
+                            spec != null &&
+                                spec.canDirectDownload &&
+                                ModelTask.VISION_IMAGE_ANALYSIS in spec.supportedTasks &&
+                                isInstalledRecordCompatible(record, report)
+                        }
+                        .minByOrNull { record ->
+                            catalogSpecs.firstOrNull { it.id == record.modelId }?.fileSizeBytes ?: Long.MAX_VALUE
+                        }
+                }
+                else -> active
+            }
+
+            if (candidate == null) {
+                val message = when (task) {
+                    ModelTask.VISION_IMAGE_ANALYSIS -> {
+                        val installedVision = installed.filter { it.supportsVision }
+                        val blocker = installedVision.asSequence()
+                            .mapNotNull { record ->
+                                catalogSpecs.firstOrNull { it.id == record.modelId }?.let {
+                                    selector.evaluateModel(it, report, isAlreadyInstalled = true)
+                                        .blockingReasonsFa.firstOrNull()
+                                }
+                            }
+                            .firstOrNull()
+                        if (installedVision.isEmpty()) {
+                            "برای تحلیل تصویر، مدل Vision دارای Pin مانند SmolVLM2 500M یا Gemma 4 E2B را از بخش مدیریت مدل‌ها نصب کنید."
+                        } else {
+                            "هیچ‌یک از مدل‌های Vision نصب‌شده با وضعیت فعلی RAM و دستگاه سازگار نیستند. " +
+                                (blocker ?: decision.summaryFa)
+                        }
+                    }
+                    else -> if (installed.isEmpty()) {
+                        "هیچ مدل محلی نصب نشده است. برای ادامه، یک مدل سازگار را از بخش مدیریت مدل‌ها نصب کنید."
+                    } else {
+                        val selectedId = prefs.manualModelId ?: prefs.activeModelId
+                        val blocker = catalogSpecs.firstOrNull { it.id == selectedId }
+                            ?.let { selector.evaluateModel(it, report, isAlreadyInstalled = true).blockingReasonsFa.firstOrNull() }
+                        "مدل انتخاب‌شده در وضعیت فعلی دستگاه قابل اجرا نیست. ${blocker ?: decision.summaryFa}"
+                    }
+                }
+                return Result.failure(IllegalStateException(message))
+            }
+
+            val spec = catalogSpecs.firstOrNull { it.id == candidate.modelId }
+            if (task == ModelTask.VISION_IMAGE_ANALYSIS &&
+                (spec?.supportsVision != true ||
+                    !candidate.supportsVision ||
+                    !spec.canDirectDownload ||
+                    ModelTask.VISION_IMAGE_ANALYSIS !in spec.supportedTasks)
+            ) {
+                return Result.failure(
+                    IllegalStateException("قابلیت Vision فقط برای مدل نصب‌شده با هویت Pin‌شده و معتبر قابل استفاده است.")
+                )
+            }
+            if (spec != null && task !in spec.supportedTasks) {
+                return Result.failure(IllegalStateException("مدل انتخاب‌شده از این نوع درخواست پشتیبانی نمی‌کند."))
+            }
+            if (!isInstalledRecordCompatible(candidate, report)) {
+                val reason = spec?.let {
+                    selector.evaluateModel(it, report, isAlreadyInstalled = true).blockingReasonsFa.firstOrNull()
+                } ?: "سازگاری و هویت مدل نصب‌شده تأیید نشد."
+                return Result.failure(IllegalStateException(reason))
+            }
+
+            val file = storageManager.resolveModelFile(candidate)
+                ?: return Result.failure(IllegalStateException("فایل مدل نصب‌شده در دسترس نیست."))
+            if (!file.exists() || !file.isFile || file.length() != candidate.fileSizeBytes) {
+                return Result.failure(IllegalStateException("فایل مدل نصب‌شده کامل یا معتبر نیست."))
+            }
+            return Result.success(candidate to file)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (error: Exception) {
+            LocalAiSafeLogger.error("ModelManager", "task_model_resolution_failed", error, mapOf("task" to task.name))
+            return Result.failure(
+                IllegalStateException("بررسی سازگاری و دسترسی به مدل ناموفق بود؛ مدل بارگذاری نشد.", error)
+            )
+        }
     }
 
     /**
@@ -140,19 +274,21 @@ class ModelManager(
      * from a screen or clearing its ViewModel does NOT cancel or lose the download.
      * Deduplicates concurrent requests for the same [spec.id].
      */
+    @Synchronized
     fun startDownloadInBackground(spec: ModelSpec): Deferred<ModelInstallResult> {
-        val existing = activeDownloadTasks[spec.id]
-        if (existing != null && existing.isActive) {
-            return existing
-        }
-        val deferred = downloadScope.async {
-            try {
-                downloadAndInstallModel(spec)
-            } finally {
-                activeDownloadTasks.remove(spec.id)
+        activeDownloadTasks[spec.id]?.takeIf { !it.isCompleted }?.let { return it }
+        val deferred = downloadScope.async(start = CoroutineStart.LAZY) {
+            var result = downloadAndInstallModel(spec)
+            // Keep one owner while waiting; no repeated HTTP calls while Wi-Fi-only blocks it.
+            while (result is ModelInstallResult.Failure && result.code == "WIFI_ONLY_REQUIRED") {
+                downloader.awaitAllowedNetwork { liveDownloadPreferences.wifiOnlyDownloads }
+                result = downloadAndInstallModel(spec)
             }
+            result
         }
         activeDownloadTasks[spec.id] = deferred
+        deferred.invokeOnCompletion { activeDownloadTasks.remove(spec.id, deferred) }
+        deferred.start()
         return deferred
     }
 
@@ -161,7 +297,7 @@ class ModelManager(
      * Never triggered automatically on app startup.
      */
     suspend fun downloadAndInstallModel(spec: ModelSpec): ModelInstallResult {
-        directActiveDownloadIds.add(spec.id)
+        if (!directActiveDownloadIds.add(spec.id)) return ModelInstallResult.Failure("ALREADY_DOWNLOADING", "دانلود این مدل فعال است.")
         try {
             val report = profiler.profileDevice()
             val eval = selector.evaluateModel(spec, report, isAlreadyInstalled = false)
@@ -178,10 +314,12 @@ class ModelManager(
                 return ModelInstallResult.Failure("INCOMPATIBLE_DEVICE", reason)
             }
 
-            val requireUnmeteredNetwork = preferencesRepository.currentPreferences().wifiOnlyDownloads
-            val stagedResult = downloader.downloadToStaging(
+            val prefs = preferencesRepository.currentPreferences()
+            liveDownloadPreferences = prefs
+            val stagedResult = downloader.downloadWithRetry(
                 spec = spec,
-                requireUnmeteredNetwork = requireUnmeteredNetwork
+                requireUnmeteredNetwork = { liveDownloadPreferences.wifiOnlyDownloads },
+                sources = ModelDownloadSources.forSpec(spec, prefs.preferredDownloadSource, prefs.mirrorDownloadsEnabled)
             )
             val stagedFile = stagedResult.getOrElse { err ->
                 val code = when (err) {
@@ -205,8 +343,9 @@ class ModelManager(
             val installResult = installer.installDownloadedArtifact(spec, stagedFile)
             when (installResult) {
                 is ModelInstallResult.Success -> {
-                    preferencesRepository.setActiveModelId(installResult.record.modelId)
-                    if (preferencesRepository.currentPreferences().selectionMode == ModelSelectionMode.MANUAL) {
+                    val selectionMode = preferencesRepository.currentPreferences().selectionMode
+                    updateActiveModelId(installResult.record.modelId)
+                    if (selectionMode == ModelSelectionMode.MANUAL) {
                         preferencesRepository.setManualModelId(installResult.record.modelId)
                     }
                     downloader.updateExternalStatus(
@@ -237,11 +376,18 @@ class ModelManager(
         }
     }
 
+    suspend fun dismissStarterOffer() { preferencesRepository.setStarterOfferDismissed(true) }
+
     fun pauseDownload(modelId: String) {
+        if (downloadProgressFlow.value[modelId]?.status == ModelDownloadStatus.INSTALLING) return
         downloader.requestPause(modelId)
+        if (downloadProgressFlow.value[modelId]?.status == ModelDownloadStatus.PAUSED) {
+            activeDownloadTasks[modelId]?.cancel()
+        }
     }
 
     fun cancelDownload(modelId: String) {
+        if (downloadProgressFlow.value[modelId]?.status == ModelDownloadStatus.INSTALLING) return
         downloader.requestCancel(modelId)
         activeDownloadTasks.remove(modelId)?.cancel()
     }
@@ -254,7 +400,7 @@ class ModelManager(
     ): ModelInstallResult {
         val result = installer.importFromSafUri(context, uri, targetSpec, displayFileName)
         if (result is ModelInstallResult.Success) {
-            preferencesRepository.setActiveModelId(result.record.modelId)
+            updateActiveModelId(result.record.modelId)
         }
         return result
     }
@@ -266,7 +412,7 @@ class ModelManager(
     ): ModelInstallResult {
         val result = installer.importFromStream(inputStream, targetSpec, displayFileName)
         if (result is ModelInstallResult.Success) {
-            preferencesRepository.setActiveModelId(result.record.modelId)
+            updateActiveModelId(result.record.modelId)
         }
         return result
     }
@@ -274,20 +420,33 @@ class ModelManager(
     suspend fun setActiveInstalledModel(modelId: String): Result<InstalledModelRecord> {
         val installed = storageManager.getInstalledModel(modelId)
             ?: return Result.failure(IllegalArgumentException("مدل موردنظر روی دستگاه نصب نیست."))
-        val catalogSpec = ModelCatalog.findById(modelId)
-        if (catalogSpec != null) {
-            val eval = selector.evaluateModel(catalogSpec, profiler.profileDevice(), isAlreadyInstalled = true)
-            if (!eval.isRunnable) {
-                return Result.failure(
-                    IllegalStateException(eval.blockingReasonsFa.firstOrNull() ?: "این مدل در وضعیت فعلی دستگاه قابل اجرا نیست.")
-                )
+        val catalogSpec = catalogSpecsProvider().firstOrNull { it.id == modelId }
+        val report = profiler.profileDevice()
+        if (!isInstalledRecordCompatible(installed, report)) {
+            val resourceSpec = catalogSpec ?: ModelCatalog.QWEN3_0_6B_INT4
+            val evaluation = selector.evaluateModel(resourceSpec, report, isAlreadyInstalled = true)
+            val reason = when {
+                catalogSpec != null && !installed.sha256Hex.equals(catalogSpec.sha256, ignoreCase = true) ->
+                    "هویت فایل نصب‌شده با پین SHA-256 کاتالوگ مطابقت ندارد."
+                catalogSpec == null && installed.supportsVision ->
+                    "مدل محلی تأییدنشده فقط با قابلیت متنی و پس از بررسی منابع دستگاه قابل فعال‌سازی است."
+                else -> evaluation.blockingReasonsFa.firstOrNull()
+                    ?: "این مدل در وضعیت فعلی دستگاه قابل اجرا نیست."
             }
+            return Result.failure(IllegalStateException(reason))
         }
-        val currentActive = preferencesRepository.currentPreferences().activeModelId
-        if (currentActive != null && currentActive != modelId) {
-            onBeforeUnloadModel(currentActive)
+        try {
+            updateActiveModelId(modelId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (error: Exception) {
+            return Result.failure(
+                IllegalStateException(
+                    "تعویض مدل انجام نشد؛ آزادسازی مطمئن مدل قبلی تأیید نشد. ${error.message.orEmpty()}",
+                    error
+                )
+            )
         }
-        preferencesRepository.setActiveModelId(modelId)
         preferencesRepository.setSelectionMode(ModelSelectionMode.MANUAL)
         preferencesRepository.setManualModelId(modelId)
         LocalAiSafeLogger.info("ModelManager", "active_model_switched", mapOf("modelId" to modelId))
@@ -295,19 +454,28 @@ class ModelManager(
     }
 
     suspend fun setSelectionMode(mode: ModelSelectionMode) {
-        preferencesRepository.setSelectionMode(mode)
         if (mode == ModelSelectionMode.AUTOMATIC) {
             val installed = storageManager.refreshRegistry()
+            val freshReport = refreshDeviceProfile()
             val decision = selector.selectModel(
-                report = profiler.profileDevice(),
+                report = freshReport,
                 mode = ModelSelectionMode.AUTOMATIC,
                 manualModelId = null,
                 installedModelIds = installed.map { it.modelId }.toSet()
             )
             val preferred = installed.firstOrNull { it.modelId == decision.selectedModel?.id }
-                ?: installed.firstOrNull()
-            preferencesRepository.setActiveModelId(preferred?.modelId)
+                ?: installed.firstOrNull { isInstalledRecordCompatible(it, freshReport) }
+            updateActiveModelId(preferred?.modelId)
         }
+        preferencesRepository.setSelectionMode(mode)
+    }
+
+    private suspend fun updateActiveModelId(nextModelId: String?) {
+        val previousModelId = preferencesRepository.currentPreferences().activeModelId
+        if (previousModelId != nextModelId) {
+            (previousModelId ?: nextModelId)?.let { onBeforeUnloadModel(it) }
+        }
+        preferencesRepository.setActiveModelId(nextModelId)
     }
 
     suspend fun deleteInstalledModel(modelId: String): ModelDeletionResult {
@@ -328,21 +496,43 @@ class ModelManager(
         return result
     }
 
+    private fun isInstalledRecordCompatible(
+        record: InstalledModelRecord,
+        report: com.hadafmand.app.core.localai.profiler.DeviceCapabilityReport
+    ): Boolean {
+        val spec = catalogSpecsProvider().firstOrNull { it.id == record.modelId }
+        if (spec != null) return selector.evaluateModel(spec, report, isAlreadyInstalled = true).isRunnable &&
+            record.sha256Hex.equals(spec.sha256, ignoreCase = true)
+        // Unknown SAF models have no certified resource profile. They retain text-only identity;
+        // require the conservative starter floor rather than bypassing ABI/RAM checks.
+        return !record.supportsVision && selector.evaluateModel(ModelCatalog.QWEN3_0_6B_INT4, report, isAlreadyInstalled = true).isRunnable
+    }
+
     private fun resolveActiveInstalledRecord(
         prefs: LocalAiPreferences,
         installed: List<InstalledModelRecord>,
-        decision: ModelSelectionDecision
+        decision: ModelSelectionDecision,
+        currentReport: com.hadafmand.app.core.localai.profiler.DeviceCapabilityReport
     ): InstalledModelRecord? {
-        if (installed.isEmpty()) return null
-        if (!prefs.activeModelId.isNullOrBlank()) {
-            installed.firstOrNull { it.modelId == prefs.activeModelId }?.let { return it }
+        val compatible = installed.filter { isInstalledRecordCompatible(it, currentReport) }
+        if (compatible.isEmpty()) return null
+        if (prefs.selectionMode == ModelSelectionMode.AUTOMATIC) {
+            // MEDIUM-05: In AUTOMATIC mode, never blindly load a previously-stored activeModelId
+            // if current RAM/hardware conditions now make it incompatible.
+            decision.selectedModel?.let { recSpec ->
+                compatible.firstOrNull { it.modelId == recSpec.id }?.let { return it }
+            }
+            if (!prefs.activeModelId.isNullOrBlank()) {
+                compatible.firstOrNull { it.modelId == prefs.activeModelId }?.let { stored ->
+                    if (isInstalledRecordCompatible(stored, currentReport)) {
+                        return stored
+                    }
+                }
+            }
+            return compatible.firstOrNull { isInstalledRecordCompatible(it, currentReport) }
         }
-        if (prefs.selectionMode == ModelSelectionMode.MANUAL && !prefs.manualModelId.isNullOrBlank()) {
-            installed.firstOrNull { it.modelId == prefs.manualModelId }?.let { return it }
-        }
-        decision.selectedModel?.let { recSpec ->
-            installed.firstOrNull { it.modelId == recSpec.id }?.let { return it }
-        }
-        return installed.firstOrNull()
+        val manualModelId = prefs.manualModelId?.takeIf { it.isNotBlank() }
+            ?: prefs.activeModelId?.takeIf { it.isNotBlank() }
+        return manualModelId?.let { id -> compatible.firstOrNull { it.modelId == id } }
     }
 }

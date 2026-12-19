@@ -5,9 +5,12 @@ import com.hadafmand.app.core.localai.files.ExtractedLocalFile
 import com.hadafmand.app.core.localai.files.LocalFileProcessor
 import com.hadafmand.app.core.localai.files.SupportedLocalFileType
 import com.hadafmand.app.core.localai.model.InstalledModelRecord
+import com.hadafmand.app.core.localai.model.ModelCatalog
 import com.hadafmand.app.core.localai.model.ModelManager
+import com.hadafmand.app.core.localai.model.ModelTask
 import com.hadafmand.app.core.localai.preferences.AttachmentRetentionPolicy
 import com.hadafmand.app.core.localai.preferences.LocalAiPreferencesRepository
+import com.hadafmand.app.core.localai.runtime.HistorySeedMessage
 import com.hadafmand.app.core.localai.runtime.InferencePrompt
 import com.hadafmand.app.core.localai.runtime.LocalModelRuntime
 import com.hadafmand.app.core.localai.runtime.SessionCreateConfig
@@ -55,7 +58,9 @@ data class LocalAiChatSessionState(
     val streamingAssistantText: String = "",
     val pendingToolAction: PendingAssistantAction? = null,
     val lastExecutedToolBanner: ExecutedToolBanner? = null,
-    val transientNoticeFa: String? = null
+    val transientNoticeFa: String? = null,
+    val preservedDraftText: String? = null,
+    val preservedAttachmentDraft: PendingAttachmentDraft? = null
 )
 
 /**
@@ -197,6 +202,13 @@ class LocalAIOrchestrator(
         _sessionState.value = _sessionState.value.copy(transientNoticeFa = null)
     }
 
+    fun consumePreservedDraft() {
+        _sessionState.value = _sessionState.value.copy(
+            preservedDraftText = null,
+            preservedAttachmentDraft = null
+        )
+    }
+
     fun dismissToolBanner() {
         _sessionState.value = _sessionState.value.copy(lastExecutedToolBanner = null)
     }
@@ -281,132 +293,179 @@ class LocalAIOrchestrator(
 
         // 1. Check Authorized Tool Bridge first for direct user app-data commands (never on untrusted files)
         if (toolBridge != null && draft.isEmpty) {
-            when (val toolOutcome = toolBridge.evaluateDirectUserPrompt(trimmedText, hasAttachedFileOrImage = false)) {
-                is ToolBridgeOutcome.RequiresUserConfirmation -> {
-                    val withUser = appendUserMessage(currentConv, trimmedText, emptyList(), prefs.saveConversationHistory)
-                    _sessionState.value = _sessionState.value.copy(
-                        activeConversation = withUser,
-                        pendingToolAction = toolOutcome.pendingAction
-                    )
-                    return
+            try {
+                when (val toolOutcome = toolBridge.evaluateDirectUserPrompt(trimmedText, hasAttachedFileOrImage = false)) {
+                    is ToolBridgeOutcome.RequiresUserConfirmation -> {
+                        val withUser = appendUserMessage(currentConv, trimmedText, emptyList(), prefs.saveConversationHistory)
+                        _sessionState.value = _sessionState.value.copy(
+                            activeConversation = withUser,
+                            pendingToolAction = toolOutcome.pendingAction,
+                            preservedDraftText = null,
+                            preservedAttachmentDraft = null
+                        )
+                        return
+                    }
+                    is ToolBridgeOutcome.RejectedBySecurity -> {
+                        val withUser = appendUserMessage(currentConv, trimmedText, emptyList(), prefs.saveConversationHistory)
+                        appendAssistantMessageTo(withUser, toolOutcome.reasonFa, AiMessageStatus.COMPLETED, null, prefs.saveConversationHistory)
+                        return
+                    }
+                    is ToolBridgeOutcome.NeedsClarification -> {
+                        val withUser = appendUserMessage(currentConv, trimmedText, emptyList(), prefs.saveConversationHistory)
+                        appendAssistantMessageTo(withUser, toolOutcome.questionFa, AiMessageStatus.COMPLETED, null, prefs.saveConversationHistory)
+                        return
+                    }
+                    is ToolBridgeOutcome.ReadOnlyEducationalAnswer -> {
+                        val withUser = appendUserMessage(currentConv, trimmedText, emptyList(), prefs.saveConversationHistory)
+                        appendAssistantMessageTo(withUser, toolOutcome.answerFa, AiMessageStatus.COMPLETED, null, prefs.saveConversationHistory)
+                        return
+                    }
+                    ToolBridgeOutcome.RouteToLocalModel -> Unit
                 }
-                is ToolBridgeOutcome.RejectedBySecurity -> {
-                    val withUser = appendUserMessage(currentConv, trimmedText, emptyList(), prefs.saveConversationHistory)
-                    appendAssistantMessageTo(withUser, toolOutcome.reasonFa, AiMessageStatus.COMPLETED, null, prefs.saveConversationHistory)
-                    return
-                }
-                is ToolBridgeOutcome.NeedsClarification -> {
-                    val withUser = appendUserMessage(currentConv, trimmedText, emptyList(), prefs.saveConversationHistory)
-                    appendAssistantMessageTo(withUser, toolOutcome.questionFa, AiMessageStatus.COMPLETED, null, prefs.saveConversationHistory)
-                    return
-                }
-                is ToolBridgeOutcome.ReadOnlyEducationalAnswer -> {
-                    val withUser = appendUserMessage(currentConv, trimmedText, emptyList(), prefs.saveConversationHistory)
-                    appendAssistantMessageTo(withUser, toolOutcome.answerFa, AiMessageStatus.COMPLETED, null, prefs.saveConversationHistory)
-                    return
-                }
-                ToolBridgeOutcome.RouteToLocalModel -> Unit
+            } catch (cryptoErr: LocalAiCryptoException) {
+                handlePreSendCryptoFailure(rawUserText, draft, cryptoErr)
+                return
             }
         }
 
-        // 2. Resolve active local model
-        val activeModelPair = modelManager.resolveActiveModelFile()
+        // 2. Resolve a compatible installed model for the requested task without changing
+        // the user's saved text-model preference for a one-off Vision turn.
+        val task = if (draft.visionImage != null) {
+            ModelTask.VISION_IMAGE_ANALYSIS
+        } else {
+            ModelTask.TEXT_CHAT
+        }
+        val modelResolution = modelManager.resolveModelForTask(task)
+        val activeModelPair = modelResolution.getOrNull()
         if (activeModelPair == null) {
             _sessionState.value = _sessionState.value.copy(
-                transientNoticeFa = "هیچ مدل محلی نصب و فعال نیست. از بخش «مدیریت مدل‌های محلی» یک مدل سازگار دانلود یا وارد کنید."
+                transientNoticeFa = modelResolution.exceptionOrNull()?.message
+                    ?: "مدل سازگار با این درخواست در دسترس نیست؛ وضعیت را در مدیریت مدل‌ها بررسی کنید.",
+                preservedDraftText = rawUserText,
+                preservedAttachmentDraft = draft.takeUnless { it.isEmpty }
             )
             return
         }
         val (activeRecord, modelFile) = activeModelPair
 
-        // 3. Enforce strict Vision capability boundary
+        // 3. Fail closed if a Vision artifact loses its verified capability after resolution.
         if (draft.visionImage != null && !activeRecord.supportsVision) {
             _sessionState.value = _sessionState.value.copy(
-                transientNoticeFa = "مدل فعال فعلی (${activeRecord.displayNameFa}) فقط متنی است و از تحلیل تصویر پشتیبانی نمی‌کند."
+                transientNoticeFa = "مدل نصب‌شده برای این درخواست دیگر قابلیت Vision معتبر ندارد؛ از مدیریت مدل‌ها یک مدل چندوجهی Pin‌شده انتخاب کنید.",
+                preservedDraftText = rawUserText,
+                preservedAttachmentDraft = draft
             )
             return
         }
 
-        // 4. Persist attachments per Setting C (AttachmentRetentionPolicy)
-        // P3-2: When DELETE_AFTER_SEND is active, omit BOTH vaultRelativePath AND extractedPreview
-        // so zero document content or preview snippets remain in conversation JSON on disk.
+        // 4 & 5. Persist attachments & user message with HIGH-01 crypto failure containment and
+        // LOW-04 immediate orphan rollback if conversation persistence fails.
         val attachmentRefs = mutableListOf<AiAttachmentRef>()
+        val writtenVaultPaths = mutableListOf<String>()
         val keepInVault = prefs.attachmentRetentionPolicy != AttachmentRetentionPolicy.DELETE_AFTER_SEND
 
-        draft.extractedFile?.let { doc ->
-            val attId = UUID.randomUUID().toString()
-            val vaultPath = if (keepInVault && prefs.saveConversationHistory) {
-                attachmentVault.storeEncryptedAttachment(attId, doc.extractedText.toByteArray(Charsets.UTF_8))
-            } else {
-                null
+        val systemInstruction: String
+        val seedHistory: List<HistorySeedMessage>
+        val finalPromptText: String
+        val updatedWithUser: AiConversation
+
+        try {
+            draft.extractedFile?.let { doc ->
+                val attId = UUID.randomUUID().toString()
+                val vaultPath = if (keepInVault && prefs.saveConversationHistory) {
+                    attachmentVault.storeEncryptedAttachment(attId, doc.extractedText.toByteArray(Charsets.UTF_8))
+                        .also { writtenVaultPaths += it }
+                } else {
+                    null
+                }
+                attachmentRefs += AiAttachmentRef(
+                    id = attId,
+                    kind = AiAttachmentKind.DOCUMENT_TEXT,
+                    displayName = doc.displayName,
+                    mimeType = doc.mimeType,
+                    sizeBytes = doc.originalSizeBytes,
+                    vaultRelativePath = vaultPath,
+                    extractedPreview = if (keepInVault) doc.previewSnippet else null,
+                    wasTruncated = doc.wasTruncated
+                )
             }
-            attachmentRefs += AiAttachmentRef(
-                id = attId,
-                kind = AiAttachmentKind.DOCUMENT_TEXT,
-                displayName = doc.displayName,
-                mimeType = doc.mimeType,
-                sizeBytes = doc.originalSizeBytes,
-                vaultRelativePath = vaultPath,
-                extractedPreview = if (keepInVault) doc.previewSnippet else null,
-                wasTruncated = doc.wasTruncated
+
+            draft.visionImage?.let { img ->
+                val attId = UUID.randomUUID().toString()
+                val vaultPath = if (keepInVault && prefs.saveConversationHistory) {
+                    attachmentVault.storeEncryptedAttachment(attId, img.jpegBytes)
+                        .also { writtenVaultPaths += it }
+                } else {
+                    null
+                }
+                attachmentRefs += AiAttachmentRef(
+                    id = attId,
+                    kind = AiAttachmentKind.IMAGE_VISION,
+                    displayName = img.displayName,
+                    mimeType = img.mimeType,
+                    sizeBytes = img.originalSizeBytes,
+                    vaultRelativePath = vaultPath,
+                    extractedPreview = if (keepInVault) "${img.widthPx}×${img.heightPx}" else null
+                )
+            }
+
+            val memoryFacts = if (prefs.aiConversationalMemoryEnabled) memoryStore.loadFacts() else emptyList()
+            systemInstruction = promptBuilder.buildSystemInstruction(
+                memoryEnabled = prefs.aiConversationalMemoryEnabled,
+                memoryFacts = memoryFacts,
+                supportsVision = activeRecord.supportsVision
             )
-        }
-
-        draft.visionImage?.let { img ->
-            val attId = UUID.randomUUID().toString()
-            val vaultPath = if (keepInVault && prefs.saveConversationHistory) {
-                attachmentVault.storeEncryptedAttachment(attId, img.jpegBytes)
-            } else {
-                null
-            }
-            attachmentRefs += AiAttachmentRef(
-                id = attId,
-                kind = AiAttachmentKind.IMAGE_VISION,
-                displayName = img.displayName,
-                mimeType = img.mimeType,
-                sizeBytes = img.originalSizeBytes,
-                vaultRelativePath = vaultPath,
-                extractedPreview = if (keepInVault) "${img.widthPx}×${img.heightPx}" else null
+            seedHistory = promptBuilder.buildSeedHistory(
+                messages = currentConv.messages,
+                turnLimit = prefs.contextTurnLimit
             )
-        }
+            finalPromptText = promptBuilder.buildUserTurnPrompt(
+                userText = trimmedText,
+                extractedDocument = draft.extractedFile
+            ).ifBlank { "این تصویر را بررسی کن و به فارسی توضیح بده." }
 
-        // 5. Build prompt & seed history BEFORE adding the new user turn
-        val memoryFacts = if (prefs.aiConversationalMemoryEnabled) memoryStore.loadFacts() else emptyList()
-        val systemInstruction = promptBuilder.buildSystemInstruction(
-            memoryEnabled = prefs.aiConversationalMemoryEnabled,
-            memoryFacts = memoryFacts,
-            supportsVision = activeRecord.supportsVision
-        )
-        val seedHistory = promptBuilder.buildSeedHistory(
-            messages = currentConv.messages,
-            turnLimit = prefs.contextTurnLimit
-        )
-        val finalPromptText = promptBuilder.buildUserTurnPrompt(
-            userText = trimmedText,
-            extractedDocument = draft.extractedFile
-        ).ifBlank { "این تصویر را بررسی کن و به فارسی توضیح بده." }
-
-        val userDisplayText = trimmedText.ifBlank {
-            when {
-                draft.visionImage != null -> "تحلیل تصویر: ${draft.visionImage.displayName}"
-                draft.extractedFile != null -> "تحلیل فایل: ${draft.extractedFile.displayName}"
-                else -> ""
+            val userDisplayText = trimmedText.ifBlank {
+                when {
+                    draft.visionImage != null -> "تحلیل تصویر: ${draft.visionImage.displayName}"
+                    draft.extractedFile != null -> "تحلیل فایل: ${draft.extractedFile.displayName}"
+                    else -> ""
+                }
             }
-        }
 
-        val updatedWithUser = appendUserMessage(
-            conversation = currentConv,
-            text = userDisplayText,
-            attachments = attachmentRefs,
-            persist = prefs.saveConversationHistory,
-            activeModelId = activeRecord.modelId
-        )
+            updatedWithUser = appendUserMessage(
+                conversation = currentConv,
+                text = userDisplayText,
+                attachments = attachmentRefs,
+                persist = prefs.saveConversationHistory,
+                activeModelId = activeRecord.modelId
+            )
+        } catch (cryptoErr: LocalAiCryptoException) {
+            writtenVaultPaths.forEach { path -> runCatching { attachmentVault.deleteAttachment(path) } }
+            handlePreSendCryptoFailure(rawUserText, draft, cryptoErr)
+            return
+        } catch (ce: CancellationException) {
+            writtenVaultPaths.forEach { path -> runCatching { attachmentVault.deleteAttachment(path) } }
+            throw ce
+        } catch (t: Throwable) {
+            writtenVaultPaths.forEach { path -> runCatching { attachmentVault.deleteAttachment(path) } }
+            LocalAiSafeLogger.error("LocalAIOrchestrator", "send_message_prepare_failed", t)
+            _sessionState.value = _sessionState.value.copy(
+                isGenerating = false,
+                streamingAssistantText = "",
+                transientNoticeFa = t.message ?: "خطا در ذخیره‌سازی امن پیام یا پیوست. متن و پیوست شما حفظ شد.",
+                preservedDraftText = rawUserText,
+                preservedAttachmentDraft = draft.takeUnless { it.isEmpty }
+            )
+            return
+        }
 
         _sessionState.value = _sessionState.value.copy(
             activeConversation = updatedWithUser,
             isGenerating = true,
             streamingAssistantText = "",
-            transientNoticeFa = null
+            transientNoticeFa = null,
+            preservedDraftText = null,
+            preservedAttachmentDraft = null
         )
 
         val accumulated = StringBuilder()
@@ -414,8 +473,11 @@ class LocalAIOrchestrator(
             val sessionConfig = SessionCreateConfig(
                 conversationId = updatedWithUser.id,
                 systemInstruction = systemInstruction,
-                initialHistory = seedHistory
+                initialHistory = seedHistory,
+                maxOutputTokens = ModelCatalog.findById(activeRecord.modelId)?.maxOutputTokens ?: 1024
             )
+            val activeSpec = ModelCatalog.findById(activeRecord.modelId)
+            val modelMaxTokens = activeSpec?.initialContextLengthTokens ?: 4096
             runtime.generateStream(
                 record = activeRecord,
                 modelFile = modelFile,
@@ -424,7 +486,9 @@ class LocalAIOrchestrator(
                 prompt = InferencePrompt(
                     text = finalPromptText,
                     imageBytes = draft.visionImage?.jpegBytes
-                )
+                ),
+                maxNumTokens = modelMaxTokens,
+                maxNumImages = activeSpec?.maxImagesPerSession ?: 4
             ).collect { chunk ->
                 accumulated.append(chunk)
                 _sessionState.value = _sessionState.value.copy(
@@ -642,8 +706,33 @@ class LocalAIOrchestrator(
             activeModelId = modelId ?: conversation.activeModelId,
             messages = conversation.messages + assistantMsg
         )
-        conversationRepository.saveConversation(updated, persistToDisk = persist)
-        _sessionState.value = _sessionState.value.copy(activeConversation = updated)
+        try {
+            conversationRepository.saveConversation(updated, persistToDisk = persist)
+            _sessionState.value = _sessionState.value.copy(activeConversation = updated)
+        } catch (cryptoErr: LocalAiCryptoException) {
+            LocalAiSafeLogger.error("LocalAIOrchestrator", "persist_assistant_message_crypto_failed", cryptoErr)
+            _sessionState.value = _sessionState.value.copy(
+                activeConversation = updated,
+                transientNoticeFa = cryptoErr.message
+                    ?: "ذخیره‌سازی رمزنگاری‌شده پاسخ با خطا مواجه شد؛ پاسخ فقط در همین نشست نمایش داده می‌شود."
+            )
+        }
+    }
+
+    private fun handlePreSendCryptoFailure(
+        rawUserText: String,
+        draft: PendingAttachmentDraft,
+        cryptoErr: LocalAiCryptoException
+    ) {
+        LocalAiSafeLogger.error("LocalAIOrchestrator", "send_message_crypto_failed", cryptoErr)
+        _sessionState.value = _sessionState.value.copy(
+            isGenerating = false,
+            streamingAssistantText = "",
+            transientNoticeFa = cryptoErr.message
+                ?: "خطا در رمزنگاری پیام یا پیوست. برای جلوگیری از از دست رفتن اطلاعات، متن و پیوست شما حفظ شد.",
+            preservedDraftText = rawUserText,
+            preservedAttachmentDraft = draft.takeUnless { it.isEmpty }
+        )
     }
 
     private suspend fun appendAssistantNotice(text: String) {

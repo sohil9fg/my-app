@@ -1,0 +1,65 @@
+name: Hadafmand Android CI
+
+on:
+  push:
+    branches: ["main", "fix/**", "feat/stage1-3-final"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  verify-and-build:
+    name: Unit Tests, Lint & Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (required for Android SDK 36 Robolectric)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate ephemeral CI-only debug.keystore (never committed)
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 365 \
+              -dname "CN=Hadafmand CI Debug,O=Hadafmand,C=IR"
+          fi
+
+      - name: Run Unit & Robolectric Tests
+        run: ./gradlew :app:testDebugUnitTest --rerun --configuration-cache
+
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug
+
+      - name: Assemble Debug APK
+        run: ./gradlew :app:assembleDebug --configuration-cache
+
+      - name: Compile Release Kotlin
+        run: ./gradlew :app:compileReleaseKotlin --configuration-cache
+
+      - name: Upload Test & Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-lint-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hadafmand-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk

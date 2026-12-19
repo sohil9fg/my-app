@@ -72,6 +72,8 @@ data class LocalAiModelsCallbacks(
     val onSetSelectionMode: (ModelSelectionMode) -> Unit,
     val onSetAccelerator: (AcceleratorPreference) -> Unit,
     val onSetWifiOnlyDownloads: (Boolean) -> Unit = {},
+    val onSetDownloadSource: (com.hadafmand.app.core.localai.model.ModelDownloadSourceId) -> Unit = {},
+    val onSetMirrorDownloadsEnabled: (Boolean) -> Unit = {},
     val onStartDownload: (ModelSpec) -> Unit,
     val onPauseDownload: (String) -> Unit,
     val onCancelDownload: (String) -> Unit,
@@ -361,6 +363,19 @@ fun LocalAiModelsScreen(
                                         modifier = Modifier.testTag("local_ai_toggle_wifi_only")
                                     )
                                 }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("فعال‌کردن منبع اختیاری HF-Mirror و جایگزینی هنگام خطای شبکه", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    Switch(checked = modelState.preferences.mirrorDownloadsEnabled,
+                                        onCheckedChange = callbacks.onSetMirrorDownloadsEnabled)
+                                }
+                                Text("این آینه برای فایل بررسی‌شده به منبع اصلی برگشته است؛ دسترسی مستقل روی اینترنت ایران تأیید نشده. ModelScope فعلاً به‌دلیل خطای 403 فعال نیست.", style = MaterialTheme.typography.bodySmall)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    com.hadafmand.app.core.localai.model.ModelDownloadSourceId.entries.forEach { source ->
+                                        FilterChip(selected = modelState.preferences.preferredDownloadSource == source,
+                                            enabled = source == com.hadafmand.app.core.localai.model.ModelDownloadSourceId.HUGGING_FACE || modelState.preferences.mirrorDownloadsEnabled,
+                                            onClick = { callbacks.onSetDownloadSource(source) }, label = { Text(source.labelFa) })
+                                    }
+                                }
                                 OutlinedButton(
                                     onClick = {
                                         safTargetSpec = null
@@ -388,7 +403,7 @@ fun LocalAiModelsScreen(
                         )
                     }
 
-                    modelState.selectionDecision.evaluations.forEach { eval ->
+                    modelState.selectionDecision.evaluations.sortedBy { it.spec.requiredTier.rank }.forEach { eval ->
                         val installedRec = modelState.installedModels.firstOrNull { it.modelId == eval.spec.id }
                         val isActive = modelState.activeInstalledModel?.modelId == eval.spec.id
                         val downloadProgress = modelState.downloadProgressByModelId[eval.spec.id]
@@ -645,6 +660,7 @@ private fun ModelCatalogCard(
 ) {
     val spec = eval.spec
     val isDownloading = downloadProgress?.status == ModelDownloadStatus.DOWNLOADING ||
+        downloadProgress?.status == ModelDownloadStatus.RETRYING ||
         downloadProgress?.status == ModelDownloadStatus.VALIDATING ||
         downloadProgress?.status == ModelDownloadStatus.INSTALLING
     val isPaused = downloadProgress?.status == ModelDownloadStatus.PAUSED
@@ -698,7 +714,7 @@ private fun ModelCatalogCard(
             }
 
             Text(
-                text = "وضعیت سازگاری: ${eval.status.labelFa} • قابلیت تصویر: ${if (spec.supportsVision) "دارد (Vision)" else "ندارد (فقط متنی)"}",
+                text = "رده ${spec.requiredTier.name} • سازگاری تخمینی: ${eval.status.labelFa} • قابلیت تصویر: ${if (spec.supportsVision) "دارد (Vision)" else "ندارد (فقط متنی)"}",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold,
                 color = when (eval.status) {
@@ -764,6 +780,9 @@ private fun ModelCatalogCard(
                         }
                     }
 
+                    isDownloading && downloadProgress?.status == ModelDownloadStatus.INSTALLING -> {
+                        Text("در حال ثبت امن نصب؛ لطفاً تا پایان این مرحله صبر کنید.", style = MaterialTheme.typography.bodySmall)
+                    }
                     isDownloading -> {
                         OutlinedButton(
                             onClick = onPause,

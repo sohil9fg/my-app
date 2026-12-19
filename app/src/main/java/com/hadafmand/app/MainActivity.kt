@@ -64,7 +64,8 @@ class MainActivity : ComponentActivity() {
             manageCalendarUseCase = container.manageCalendarUseCase,
             monthlyCalendarCheckManager = container.monthlyCalendarCheckManager,
             calendarEngine = container.jalaliCalendarEngine,
-            schoolClock = container.schoolClock
+            schoolClock = container.schoolClock,
+            prayerTimesRepository = container.prayerTimesRepository
         )
         val assignmentsViewModelFactory = AssignmentsViewModel.factory(
             useCase = container.manageAssignmentsAndExamsUseCase,
@@ -88,22 +89,23 @@ class MainActivity : ComponentActivity() {
             attachmentStorageManager = container.attachmentStorageManager,
             reminderScheduler = container.reminderScheduler
         )
-        val localAiChatViewModelFactory = LocalAiChatViewModel.factory(
-            orchestrator = container.localAIOrchestrator,
-            modelManager = container.modelManager,
-            runtime = container.localModelRuntime,
-            conversationRepository = container.conversationRepository,
-            fileProcessor = container.localFileProcessor,
-            visionProcessor = container.visionProcessor
+        val localAiChatViewModelFactory = LocalAiChatViewModel.lazyFactory(
+            orchestratorProvider = { container.localAIOrchestrator },
+            modelManagerProvider = { container.modelManager },
+            runtimeProvider = { container.localModelRuntime },
+            conversationRepositoryProvider = { container.conversationRepository },
+            fileProcessorProvider = { container.localFileProcessor },
+            visionProcessorProvider = { container.visionProcessor },
+            imageGenerationCoordinatorProvider = { container.offlineImageGenerationCoordinator }
         )
-        val localAiModelsViewModelFactory = LocalAiModelsViewModel.factory(
-            modelManager = container.modelManager,
-            preferencesRepository = container.localAiPreferencesRepository,
-            conversationRepository = container.conversationRepository,
-            memoryStore = container.conversationMemoryStore,
-            attachmentVault = container.localAiAttachmentVault,
-            orchestrator = container.localAIOrchestrator,
-            modelStorageManager = container.modelStorageManager
+        val localAiModelsViewModelFactory = LocalAiModelsViewModel.lazyFactory(
+            modelManagerProvider = { container.modelManager },
+            preferencesRepositoryProvider = { container.localAiPreferencesRepository },
+            conversationRepositoryProvider = { container.conversationRepository },
+            memoryStoreProvider = { container.conversationMemoryStore },
+            attachmentVaultProvider = { container.localAiAttachmentVault },
+            orchestratorProvider = { container.localAIOrchestrator },
+            modelStorageManagerProvider = { container.modelStorageManager }
         )
 
         setContent {

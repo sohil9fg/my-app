@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit
 data class ReminderReconciliationReport(
     val cancelledWorkCount: Int,
     val deletedStaleRemindersCount: Int,
-    val ensuredActiveWorkCount: Int
+    val ensuredActiveWorkCount: Int,
+    val overdueCatchUpCount: Int = 0
 )
 
 /**
@@ -138,11 +139,12 @@ class ReminderScheduler(
             try {
                 reminderRepository.markOrphanedRemindersForCancellation()
                 val all = reminderRepository.observeAllReminders().first()
-                val now = schoolClock.currentEpochUtcMillis()
 
                 var cancelledWork = 0
                 var deletedStale = 0
                 var ensuredActive = 0
+                var overdueCatchUp = 0
+                val now = schoolClock.currentEpochUtcMillis()
 
                 for (reminder in all) {
                     val ownerValid = isOwnerStillActive(reminder)
@@ -158,16 +160,21 @@ class ReminderScheduler(
                                 deletedStale++
                             }
                         }
-                    } else if (!reminder.isDelivered && reminder.triggerAtUtcMillis > now) {
-                        enqueueUniqueReminderWork(reminder)
+                    } else if (!reminder.isDelivered) {
+                        // Catch-up policy: deliver every enabled, still-owned, undelivered reminder
+                        // once at the next reconciliation, even when its trigger passed during a crash.
+                        // The Worker rechecks the owner and permission before posting.
+                        enqueueUniqueReminderWork(reminder, keepExisting = true)
                         ensuredActive++
+                        if (reminder.triggerAtUtcMillis <= now) overdueCatchUp++
                     }
                 }
 
                 ReminderReconciliationReport(
                     cancelledWorkCount = cancelledWork,
                     deletedStaleRemindersCount = deletedStale,
-                    ensuredActiveWorkCount = ensuredActive
+                    ensuredActiveWorkCount = ensuredActive,
+                    overdueCatchUpCount = overdueCatchUp
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -192,7 +199,7 @@ class ReminderScheduler(
         }
     }
 
-    private fun enqueueUniqueReminderWork(reminder: ReminderEntity) {
+    private fun enqueueUniqueReminderWork(reminder: ReminderEntity, keepExisting: Boolean = false) {
         val delayMillis = maxOf(0L, reminder.triggerAtUtcMillis - schoolClock.currentEpochUtcMillis())
         val inputData = Data.Builder()
             .putLong(ReminderNotificationWorker.KEY_REMINDER_ID, reminder.id)
@@ -206,7 +213,7 @@ class ReminderScheduler(
 
         workManagerProvider().enqueueUniqueWork(
             reminder.workRequestName,
-            ExistingWorkPolicy.REPLACE,
+            if (keepExisting) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE,
             request
         )
     }

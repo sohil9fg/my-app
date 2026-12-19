@@ -1,5 +1,7 @@
 package com.hadafmand.app.data
 
+import com.hadafmand.app.RoomTestIoRule
+import org.junit.Rule
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
@@ -66,6 +68,8 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = android.app.Application::class)
 class DatabaseSchemaAndMigrationTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var context: Context
     private val dbFilesToCleanup = mutableListOf<String>()
@@ -123,7 +127,6 @@ class DatabaseSchemaAndMigrationTest {
                     generationIdProvider = { generationId }
                 )
             )
-            .allowMainThreadQueries()
             .build()
     }
 

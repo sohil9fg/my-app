@@ -1,5 +1,7 @@
 package com.hadafmand.app.data
 
+import com.hadafmand.app.RoomTestIoRule
+import org.junit.Rule
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
@@ -27,6 +29,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ReminderRepositoryTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var database: HadafmandDatabase
     private lateinit var academicRepository: AcademicRepository
@@ -43,7 +47,6 @@ class ReminderRepositoryTest {
         )
         database = Room.inMemoryDatabaseBuilder(context, HadafmandDatabase::class.java)
             .addCallback(HadafmandDatabase.createInitialSeedCallback(nowUtcMillisProvider = { fakeNowMillis }))
-            .allowMainThreadQueries()
             .build()
 
         academicRepository = AcademicRepository(

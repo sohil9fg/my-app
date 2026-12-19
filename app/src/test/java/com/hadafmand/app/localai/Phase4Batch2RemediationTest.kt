@@ -82,6 +82,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -426,12 +427,14 @@ class Phase4Batch2RemediationTest {
         )
         assertTrue(ModelCatalog.QWEN3_0_6B_INT8.canDirectDownload)
 
-        // Verify Qwen3-0.6B INT4 uses full 40-char revision and does NOT allow unverified direct download
+        // Exact pinned artifact verified against the same immutable revision's LFS metadata.
         assertEquals("e6687177e00897731e7716267eebd4eba0dde7c2", ModelCatalog.QWEN3_0_6B_INT4.immutableRevision)
-        assertEquals(ArtifactPinStatus.PENDING_EXACT_ARTIFACT_PIN, ModelCatalog.QWEN3_0_6B_INT4.artifactPinStatus)
-        assertFalse(ModelCatalog.QWEN3_0_6B_INT4.canDirectDownload)
-        assertNull(ModelCatalog.QWEN3_0_6B_INT4.downloadUrl)
-        assertNull(ModelCatalog.QWEN3_0_6B_INT4.sha256)
+        assertEquals(344_671_744L, ModelCatalog.QWEN3_0_6B_INT4.fileSizeBytes)
+        assertEquals(ArtifactPinStatus.VERIFIED_PINNED, ModelCatalog.QWEN3_0_6B_INT4.artifactPinStatus)
+        assertTrue(ModelCatalog.QWEN3_0_6B_INT4.canDirectDownload)
+        assertEquals("03e7da1eb1108b50dffaa9bb52cc7bcbad2eb0c66ca990267f480c1e545d2856", ModelCatalog.QWEN3_0_6B_INT4.sha256)
+        assertFalse("Unknown SHA must still disable all direct downloads", ModelCatalog.QWEN3_0_6B_INT4.copy(sha256 = null).canDirectDownload)
+        assertFalse(ModelCatalog.QWEN3_0_6B_INT4.copy(artifactPinStatus = ArtifactPinStatus.PENDING_EXACT_ARTIFACT_PIN).canDirectDownload)
     }
 
     // ==================== P2-4: Lifecycle & Cancellation Semantics ====================
@@ -519,6 +522,9 @@ class Phase4Batch2RemediationTest {
             }
         }
         streamStarted.await()
+        kotlinx.coroutines.withTimeout(5_000L) {
+            orchestrator.sessionStateFlow.first { it.streamingAssistantText.contains("شروع") }
+        }
         job.cancel()
         job.join()
 

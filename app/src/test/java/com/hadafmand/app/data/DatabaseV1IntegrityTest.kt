@@ -1,5 +1,7 @@
 package com.hadafmand.app.data
 
+import com.hadafmand.app.RoomTestIoRule
+import org.junit.Rule
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -42,6 +44,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class DatabaseV1IntegrityTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var context: Context
     private lateinit var database: HadafmandDatabase
@@ -56,7 +60,6 @@ class DatabaseV1IntegrityTest {
                     generationIdProvider = { "gen-test-0001" }
                 )
             )
-            .allowMainThreadQueries()
             .build()
     }
 

@@ -5,32 +5,37 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.hadafmand.app.core.localai.LocalAiSafeLogger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLException
 import kotlin.coroutines.coroutineContext
+import kotlin.random.Random
 
-enum class ModelDownloadStatus {
-    IDLE,
-    DOWNLOADING,
-    PAUSED,
-    VALIDATING,
-    INSTALLING,
-    COMPLETED,
-    FAILED,
-    CANCELLED
-}
+enum class ModelDownloadStatus { IDLE, DOWNLOADING, RETRYING, PAUSED, VALIDATING, INSTALLING, COMPLETED, FAILED, CANCELLED }
 
 data class ModelDownloadProgress(
     val modelId: String,
@@ -39,529 +44,462 @@ data class ModelDownloadProgress(
     val totalBytes: Long = 0L,
     val messageFa: String? = null
 ) {
-    val fraction: Float
-        get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+    val fraction: Float get() = if (totalBytes > 0L)
+        (bytesDownloaded.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
 }
 
-/**
- * Policy interface checking whether the active network satisfies the user's `wifiOnlyDownloads`
- * preference (unmetered / Wi-Fi / Ethernet network).
- */
-fun interface DownloadNetworkPolicy {
-    fun isUnmeteredNetworkAvailable(): Boolean
-}
+fun interface DownloadNetworkPolicy { fun isUnmeteredNetworkAvailable(): Boolean }
 
-class AndroidDownloadNetworkPolicy(
-    private val context: Context
-) : DownloadNetworkPolicy {
+class AndroidDownloadNetworkPolicy(private val context: Context) : DownloadNetworkPolicy {
     override fun isUnmeteredNetworkAvailable(): Boolean {
-        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
-        val activeNetwork = cm.activeNetwork ?: return false
-        val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return false
-        val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        if (!hasInternet) return false
-        val isUnmetered = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
-            !cm.isActiveNetworkMetered
-        val isWifiOrEthernet = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-        return isUnmetered || isWifiOrEthernet
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) && !cm.isActiveNetworkMetered &&
+            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
     }
 }
 
-data class ParsedContentRange(
-    val startByte: Long,
-    val endByte: Long,
-    val totalBytes: Long?
-)
+data class ParsedContentRange(val startByte: Long, val endByte: Long, val totalBytes: Long?)
 
-/**
- * Abstract HTTP stream response used by [ModelDownloader] to support deterministic unit testing
- * of resume (HTTP 206 + Content-Range), network interruptions, redirects, and security allowlist enforcement.
- */
 data class HttpDownloadStream(
     val responseCode: Int,
     val contentLength: Long,
     val redirectLocation: String?,
     val inputStream: InputStream?,
     val contentRange: String? = null,
+    val contentEncoding: String? = null,
+    val retryAfter: String? = null,
     val closeAction: () -> Unit
 ) : AutoCloseable {
     override fun close() {
-        runCatching { inputStream?.close() }
+        // Disconnect first to unblock a read in another thread.
         runCatching { closeAction() }
+        runCatching { inputStream?.close() }
     }
 }
 
 interface ModelHttpClient {
-    @Throws(IOException::class)
-    fun openGet(url: String, rangeStartByte: Long): HttpDownloadStream
+    @Throws(IOException::class) fun openGet(url: String, rangeStartByte: Long): HttpDownloadStream
+    fun cancelOpenRequest(threadId: Long) = Unit
 }
 
 class UrlConnectionModelHttpClient(
-    private val connectTimeoutMs: Int = 20_000,
-    private val readTimeoutMs: Int = 30_000
+    private val connectTimeoutMs: Int = 45_000,
+    private val readTimeoutMs: Int = 90_000
 ) : ModelHttpClient {
+    private val connections = ConcurrentHashMap<Long, HttpURLConnection>()
+    override fun cancelOpenRequest(threadId: Long) { connections[threadId]?.disconnect() }
 
     override fun openGet(url: String, rangeStartByte: Long): HttpDownloadStream {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            instanceFollowRedirects = false // Enforced manual redirect host-allowlist validation
+            instanceFollowRedirects = false
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
-            setRequestProperty("User-Agent", "Hadafmand-Android-LocalAI/2.0")
-            if (rangeStartByte > 0L) {
-                setRequestProperty("Range", "bytes=$rangeStartByte-")
-            }
+            setRequestProperty("User-Agent", "Hadafmand-Android-LocalAI/3.0")
+            setRequestProperty("Accept-Encoding", "identity")
+            if (rangeStartByte > 0L) setRequestProperty("Range", "bytes=$rangeStartByte-")
         }
-        conn.connect()
-        val code = conn.responseCode
-        val location = conn.getHeaderField("Location")
-        val contentLength = conn.contentLengthLong
-        val contentRange = conn.getHeaderField("Content-Range")
-        val stream = if (code in 200..299) conn.inputStream else null
-        return HttpDownloadStream(
-            responseCode = code,
-            contentLength = contentLength,
-            redirectLocation = location,
-            inputStream = stream,
-            contentRange = contentRange,
-            closeAction = { conn.disconnect() }
-        )
+        val threadId = Thread.currentThread().id
+        connections[threadId] = conn
+        try {
+            val code = conn.responseCode
+            return HttpDownloadStream(
+                responseCode = code, contentLength = conn.contentLengthLong,
+                redirectLocation = conn.getHeaderField("Location"),
+                inputStream = if (code == 200 || code == 206) conn.inputStream else null,
+                contentRange = conn.getHeaderField("Content-Range"),
+                contentEncoding = conn.getHeaderField("Content-Encoding"),
+                retryAfter = conn.getHeaderField("Retry-After"),
+                closeAction = { connections.remove(threadId, conn); conn.disconnect() }
+            )
+        } catch (t: Throwable) {
+            connections.remove(threadId, conn)
+            conn.disconnect()
+            throw t
+        }
     }
 }
 
-/**
- * Network-isolated HTTPS downloader for verified `.litertlm` model artifacts.
- *
- * Security invariants:
- * - THIS IS THE ONLY CLASS IN LOCAL AI PERMITTED TO PERFORM NETWORK OPERATIONS.
- * - Enforces HTTPS-only URLs, exact host allowlist matching (no wildcard subdomain trust),
- *   no embedded URL credentials, standard HTTPS port only, and manual validation on every redirect hop.
- * - Enforces hard streaming byte limits before writing chunks to disk.
- * - Validates RFC 9110 `Content-Range` headers before appending resumed HTTP 206 data.
- * - Enforces `wifiOnlyDownloads` metered-network protection via [DownloadNetworkPolicy].
- * - Preserves valid `.part` files on pause or network interruption; deletes `.part` on explicit cancel.
- */
+/** HTTPS transport only. Model identity and final full-file SHA-256 are independent of the provider. */
 class ModelDownloader(
     private val storageManager: ModelStorageManager,
     private val httpClient: ModelHttpClient = UrlConnectionModelHttpClient(),
-    private val allowedHosts: Set<String> = DEFAULT_ALLOWED_HOSTS,
+    allowedHosts: Set<String> = DEFAULT_ALLOWED_HOSTS,
     private val maxDownloadBytes: Long = DEFAULT_MAX_DOWNLOAD_BYTES,
-    private val networkPolicy: DownloadNetworkPolicy = DownloadNetworkPolicy { true }
+    private val networkPolicy: DownloadNetworkPolicy = DownloadNetworkPolicy { true },
+    private val retryDelay: suspend (Long) -> Unit = { delay(it) },
+    private val jitter: (Long) -> Long = { bound -> Random.nextLong(bound + 1) },
+    private val nowMillis: () -> Long = { System.currentTimeMillis() }
 ) {
-    private val normalizedAllowedHosts: Set<String> = allowedHosts.map { it.trim().lowercase() }.toSet()
-
+    private val normalizedAllowedHosts = allowedHosts.map { it.trim().lowercase(Locale.ROOT) }.toSet()
     private val _progress = MutableStateFlow<Map<String, ModelDownloadProgress>>(emptyMap())
     val progressFlow: StateFlow<Map<String, ModelDownloadProgress>> = _progress.asStateFlow()
+    private class Transfer {
+        @Volatile var pause = false
+        @Volatile var cancel = false
+        @Volatile var response: HttpDownloadStream? = null
+        @Volatile var openingThread: Long? = null
+    }
+    private val transfers = ConcurrentHashMap<String, Transfer>()
+    private val interruptScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val pauseFlags = ConcurrentHashMap<String, Boolean>()
-    private val cancelFlags = ConcurrentHashMap<String, Boolean>()
-
-    fun validateUrlAllowed(rawUrl: String): Result<URI> {
-        val trimmed = rawUrl.trim()
-        val uri = runCatching { URI(trimmed) }.getOrElse {
-            return Result.failure(SecurityException("نشانی دانلود نامعتبر است."))
+    fun validateUrlAllowed(rawUrl: String): Result<URI> = runCatching {
+        val uri = try { URI(rawUrl.trim()) } catch (_: Exception) { throw SecurityException("نشانی دانلود نامعتبر است.") }
+        if (!uri.scheme.equals("https", true) || !uri.rawUserInfo.isNullOrEmpty() ||
+            (uri.port != -1 && uri.port != 443) || uri.fragment != null ||
+            uri.host?.lowercase(Locale.ROOT) !in normalizedAllowedHosts) {
+            throw SecurityException("نشانی یا میزبان دانلود در فهرست دقیق HTTPS مجاز نیست.")
         }
-        if (!uri.scheme.equals("https", ignoreCase = true)) {
-            return Result.failure(SecurityException("فقط پروتکل امن HTTPS برای دریافت مدل مجاز است."))
-        }
-        if (!uri.rawUserInfo.isNullOrEmpty()) {
-            return Result.failure(SecurityException("نشانی دانلود نباید شامل اطلاعات احراز هویت در آدرس باشد."))
-        }
-        if (uri.port != -1 && uri.port != 443) {
-            return Result.failure(SecurityException("فقط درگاه استاندارد HTTPS (443) برای دریافت مدل مجاز است."))
-        }
-        val host = uri.host?.lowercase()
-            ?: return Result.failure(SecurityException("میزبان نشانی دانلود نامعتبر است."))
-        if (host !in normalizedAllowedHosts) {
-            return Result.failure(SecurityException("میزبان «$host» در فهرست دقیق منابع مجاز و معتبر مدل نیست."))
-        }
-        return Result.success(uri)
+        uri
     }
 
-    internal fun parseAndValidateContentRange(
-        header: String?,
-        expectedStartByte: Long,
-        expectedTotalBytes: Long
-    ): Result<ParsedContentRange> {
-        val raw = header?.trim()
-            ?: return Result.failure(IOException("پاسخ HTTP 206 فاقد هدر الزامی Content-Range است؛ ادامه دانلود برای حفظ سلامت فایل متوقف شد."))
-        val match = CONTENT_RANGE_REGEX.matchEntire(raw)
-            ?: return Result.failure(IOException("هدر Content-Range پاسخ سرور نامعتبر است و برای جلوگیری از خرابی فایل رد شد."))
-        val start = match.groupValues[1].toLongOrNull()
-            ?: return Result.failure(IOException("مقدار شروع در هدر Content-Range نامعتبر است."))
-        val end = match.groupValues[2].toLongOrNull()
-            ?: return Result.failure(IOException("مقدار پایان در هدر Content-Range نامعتبر است."))
-        val totalStr = match.groupValues[3]
-        val total = if (totalStr == "*") null else totalStr.toLongOrNull()
-            ?: return Result.failure(IOException("مقدار کل حجم در هدر Content-Range نامعتبر است."))
-
-        if (start != expectedStartByte) {
-            return Result.failure(IOException("نقطه شروع بازگشتی سرور ($start) با فایل نیمه‌تمام محلی ($expectedStartByte) مطابقت ندارد."))
+    internal fun parseAndValidateContentRange(header: String?, expectedStartByte: Long, expectedTotalBytes: Long): Result<ParsedContentRange> = runCatching {
+        val match = header?.trim()?.let { CONTENT_RANGE_REGEX.matchEntire(it) }
+            ?: throw DownloadProtocolException("پاسخ HTTP 206 فاقد Content-Range معتبر است.")
+        val start = match.groupValues[1].toLongOrNull() ?: throw DownloadProtocolException("شروع بازه نامعتبر است.")
+        val end = match.groupValues[2].toLongOrNull() ?: throw DownloadProtocolException("پایان بازه نامعتبر است.")
+        val total = match.groupValues[3].toLongOrNull() ?: throw DownloadProtocolException("حجم کل بازه باید مشخص باشد.")
+        if (start != expectedStartByte || start < 0 || end < start || end >= total || total != expectedTotalBytes || total > maxDownloadBytes) {
+            throw DownloadProtocolException("بازه پاسخ سرور با فایل نیمه‌تمام و اندازهٔ رسمی مدل مطابقت ندارد.")
         }
-        if (end < start) {
-            return Result.failure(IOException("بازه بایت در هدر Content-Range نامعتبر است."))
-        }
-        if (total != null && end >= total) {
-            return Result.failure(IOException("بازه Content-Range از طول کل اعلام‌شده فراتر رفته است."))
-        }
-        if (expectedTotalBytes > 0L && total != null && total != expectedTotalBytes) {
-            return Result.failure(IOException("اندازه کل اعلام‌شده سرور ($total) با اندازه رسمی فایل مدل ($expectedTotalBytes) مطابقت ندارد."))
-        }
-        if (total != null && total > maxDownloadBytes) {
-            return Result.failure(IOException("اندازه فایل اعلام‌شده توسط سرور از سقف مجاز بیشتر است."))
-        }
-        return Result.success(ParsedContentRange(startByte = start, endByte = end, totalBytes = total))
+        ParsedContentRange(start, end, total)
     }
 
-    fun requestPause(modelId: String) {
-        pauseFlags[modelId] = true
+    suspend fun awaitAllowedNetwork(wifiOnly: () -> Boolean) {
+        while (wifiOnly() && !networkPolicy.isUnmeteredNetworkAvailable()) delay(1000L)
     }
 
+    private fun interrupt(transfer: Transfer) {
+        interruptScope.launch {
+            do {
+                transfer.openingThread?.let { httpClient.cancelOpenRequest(it) }
+                transfer.response?.close()
+                if (transfer.openingThread != null) delay(25L)
+            } while (transfer.openingThread != null && (transfer.pause || transfer.cancel))
+        }
+    }
+    fun requestPause(modelId: String) { transfers[modelId]?.let { it.pause = true; interrupt(it) } }
     fun requestCancel(modelId: String) {
-        cancelFlags[modelId] = true
-        pauseFlags[modelId] = false
-        val part = storageManager.stagingPartFile(modelId)
-        if (part.exists()) part.delete()
-        updateProgress(
-            ModelDownloadProgress(
-                modelId = modelId,
-                status = ModelDownloadStatus.CANCELLED,
-                bytesDownloaded = 0L,
-                totalBytes = 0L,
-                messageFa = "دانلود لغو شد و فایل موقت پاک گردید."
-            )
-        )
+        val active = transfers[modelId]
+        if (active != null) {
+            active.cancel = true
+            interrupt(active)
+        } else {
+            // No writer owns this file. Active writers alone remove their partial after closing it.
+            val part = storageManager.stagingPartFile(modelId)
+            val cleared = !part.exists() || part.delete()
+            metadataFile(part).delete()
+            updateProgress(ModelDownloadProgress(modelId, if (cleared) ModelDownloadStatus.CANCELLED else ModelDownloadStatus.FAILED,
+                messageFa = if (cleared) "دانلود لغو و فایل موقت حذف شد." else "حذف فایل موقت کامل نشد؛ دوباره تلاش کنید."))
+        }
     }
 
-    suspend fun downloadToStaging(
+    /** One transport attempt; retained for deterministic low-level callers. Production uses downloadWithRetry. */
+    suspend fun downloadToStaging(spec: ModelSpec, requireUnmeteredNetwork: Boolean = false): Result<File> =
+        download(spec, { requireUnmeteredNetwork }, listOfNotNull(spec.downloadUrl?.let { ModelDownloadSource(ModelDownloadSourceId.HUGGING_FACE, it) }), 1)
+
+    suspend fun downloadWithRetry(
         spec: ModelSpec,
-        requireUnmeteredNetwork: Boolean = false
-    ): Result<File> = withContext(Dispatchers.IO) {
-        val rawUrl = spec.downloadUrl
-        if (!spec.canDirectDownload || rawUrl.isNullOrBlank()) {
-            return@withContext Result.failure(
-                IllegalStateException("دانلود مستقیم HTTPS برای این مدل فعال نیست؛ از ورود فایل محلی SAF استفاده کنید.")
-            )
+        requireUnmeteredNetwork: () -> Boolean,
+        sources: List<ModelDownloadSource>,
+        maxAttempts: Int = 6
+    ): Result<File> = download(spec, requireUnmeteredNetwork, sources, maxAttempts.coerceIn(1, 6))
+
+    private suspend fun download(spec: ModelSpec, wifiOnly: () -> Boolean, sources: List<ModelDownloadSource>, attempts: Int): Result<File> = withContext(Dispatchers.IO) {
+        if (!spec.canDirectDownload || sources.isEmpty() || spec.fileSizeBytes > maxDownloadBytes) {
+            return@withContext Result.failure(IllegalStateException("دانلود مستقیم این مدل فعال نیست؛ فایل معتبر را با SAF وارد کنید."))
         }
-
-        if (requireUnmeteredNetwork && !networkPolicy.isUnmeteredNetworkAvailable()) {
-            val err = WifiOnlyRequiredException()
-            updateProgress(
-                ModelDownloadProgress(
-                    modelId = spec.id,
-                    status = ModelDownloadStatus.FAILED,
-                    bytesDownloaded = storageManager.stagingPartFile(spec.id).takeIf { it.exists() }?.length() ?: 0L,
-                    totalBytes = spec.fileSizeBytes,
-                    messageFa = err.message
-                )
-            )
-            return@withContext Result.failure(err)
-        }
-
-        validateUrlAllowed(rawUrl).onFailure { err ->
-            updateProgress(
-                ModelDownloadProgress(
-                    modelId = spec.id,
-                    status = ModelDownloadStatus.FAILED,
-                    totalBytes = spec.fileSizeBytes,
-                    messageFa = err.message
-                )
-            )
-            return@withContext Result.failure(err)
-        }
-
-        val effectiveByteCeiling = if (spec.fileSizeBytes > 0L) {
-            minOf(spec.fileSizeBytes, maxDownloadBytes)
-        } else {
-            maxDownloadBytes
-        }
-
-        pauseFlags[spec.id] = false
-        cancelFlags[spec.id] = false
-
-        val partFile = storageManager.stagingPartFile(spec.id)
-        var existingBytes = if (partFile.exists()) partFile.length() else 0L
-        if (existingBytes > effectiveByteCeiling) {
-            storageManager.discardCorruptedStagingFile(partFile, spec.id, "OVERSIZED_PARTIAL")
-            existingBytes = 0L
-        } else if (existingBytes >= 8L && !hasValidLiteRtLmHeader(partFile)) {
-            storageManager.discardCorruptedStagingFile(partFile, spec.id, "INVALID_PARTIAL_HEADER")
-            existingBytes = 0L
-        }
-
-        if (existingBytes == spec.fileSizeBytes && existingBytes > 0L) {
-            updateProgress(
-                ModelDownloadProgress(
-                    modelId = spec.id,
-                    status = ModelDownloadStatus.VALIDATING,
-                    bytesDownloaded = existingBytes,
-                    totalBytes = spec.fileSizeBytes,
-                    messageFa = "در حال بررسی اصالت فایل دانلودشده…"
-                )
-            )
-            return@withContext Result.success(partFile)
-        }
-
-        updateProgress(
-            ModelDownloadProgress(
-                modelId = spec.id,
-                status = ModelDownloadStatus.DOWNLOADING,
-                bytesDownloaded = existingBytes,
-                totalBytes = spec.fileSizeBytes,
-                messageFa = "در حال دریافت فایل مدل از منبع معتبر…"
-            )
-        )
-
+        val transfer = Transfer()
+        if (transfers.putIfAbsent(spec.id, transfer) != null) return@withContext Result.failure(IllegalStateException("دانلود این مدل هم‌اکنون فعال است."))
+        val part = storageManager.stagingPartFile(spec.id)
         try {
-            val stream = openWithValidatedRedirects(rawUrl, existingBytes)
-            stream.use { response ->
-                val appendMode = when (response.responseCode) {
-                    HttpURLConnection.HTTP_PARTIAL -> {
-                        if (existingBytes <= 0L) {
-                            throw IOException("پاسخ غیرمنتظره HTTP 206 بدون درخواست ادامه دانلود دریافت شد.")
-                        }
-                        parseAndValidateContentRange(
-                            header = response.contentRange,
-                            expectedStartByte = existingBytes,
-                            expectedTotalBytes = spec.fileSizeBytes
-                        ).getOrThrow()
-                        true
+            preparePartial(spec, part)
+            var lastError: Exception? = null
+            var attempt = 0
+            var sourceIndex = 0
+            var consecutiveFailures = 0
+            var renewedExpiredLink = false
+            while (attempt < attempts) {
+                checkControl(transfer, part, wifiOnly)
+                coroutineContext.ensureActive()
+                val source = sources[sourceIndex]
+                try {
+                    validateUrlAllowed(source.url).getOrThrow()
+                    while (part.length() < spec.fileSizeBytes) {
+                        checkControl(transfer, part, wifiOnly)
+                        emitProgress(spec, part, ModelDownloadStatus.DOWNLOADING, "در حال دریافت از ${source.id.labelFa}…")
+                        transferAttempt(spec, source, part, transfer, wifiOnly)
                     }
-                    HttpURLConnection.HTTP_OK -> {
-                        if (existingBytes > 0L) {
-                            partFile.delete()
-                            existingBytes = 0L
-                        }
-                        false
+                    checkControl(transfer, part, wifiOnly)
+                    verifyCompletedArtifact(spec, part)
+                    emitProgress(spec, part, ModelDownloadStatus.VALIDATING, "دریافت کامل شد؛ اندازه و SHA-256 تأیید شد.")
+                    return@withContext Result.success(part)
+                } catch (e: Exception) {
+                    checkControl(transfer, part, wifiOnly)
+                    if (e is CancellationException) throw e
+                    lastError = e
+                    attempt++
+                    val expiredLink = e is HttpStatusException && e.code == 403 && !renewedExpiredLink
+                    if (expiredLink) renewedExpiredLink = true
+                    else if (!isRetryable(e)) throw e
+                    if (attempt >= attempts) break
+                    consecutiveFailures++
+                    if (consecutiveFailures >= 2 && sources.size > 1) {
+                        sourceIndex = (sourceIndex + 1) % sources.size
+                        consecutiveFailures = 0
                     }
-                    else -> throw IOException("خطای سرور هنگام دریافت مدل (کد ${response.responseCode}).")
-                }
-
-                if (response.contentLength > 0L) {
-                    val projectedTotal = if (appendMode) existingBytes + response.contentLength else response.contentLength
-                    if (projectedTotal > effectiveByteCeiling) {
-                        throw IOException("حجم اعلام‌شده سرور ($projectedTotal بایت) از سقف مجاز فایل مدل بیشتر است.")
+                    val serverWait = (e as? HttpStatusException)?.retryAfterMs ?: 0L
+                    // Long Retry-After is persisted as a pause, never shortened into a retry storm.
+                    if (serverWait > 60_000L) throw RetryLaterException(serverWait)
+                    val waitMs = maxOf(serverWait, jitter(minOf(60_000L, 2_000L * (1L shl (attempt - 1)))))
+                    emitProgress(spec, part, ModelDownloadStatus.RETRYING, "اتصال قطع شد؛ تلاش ${attempt + 1} از $attempts پس از ${waitMs / 1000} ثانیه…")
+                    var remaining = waitMs
+                    while (remaining > 0L) {
+                        checkControl(transfer, part, wifiOnly)
+                        val slice = minOf(remaining, 250L)
+                        retryDelay(slice)
+                        remaining -= slice
                     }
                 }
-
-                val input = response.inputStream ?: throw IOException("پاسخ سرور فاقد جریان داده است.")
-                val totalExpected = if (spec.fileSizeBytes > 0L) spec.fileSizeBytes else {
-                    if (appendMode && response.contentLength > 0L) existingBytes + response.contentLength else response.contentLength
-                }
-
-                var downloaded = existingBytes
-                val buffer = ByteArray(64 * 1024)
-                var lastEmitBytes = downloaded
-
-                FileOutputStream(partFile, appendMode).use { fos ->
-                    while (true) {
-                        if (cancelFlags[spec.id] == true) {
-                            fos.flush()
-                            fos.close()
-                            partFile.delete()
-                            updateProgress(
-                                ModelDownloadProgress(
-                                    modelId = spec.id,
-                                    status = ModelDownloadStatus.CANCELLED,
-                                    bytesDownloaded = 0L,
-                                    totalBytes = totalExpected,
-                                    messageFa = "دانلود لغو شد."
-                                )
-                            )
-                            return@withContext Result.failure(CancellationException("Download cancelled"))
-                        }
-                        if (pauseFlags[spec.id] == true || !coroutineContext.isActive) {
-                            fos.flush()
-                            fos.fd.sync()
-                            updateProgress(
-                                ModelDownloadProgress(
-                                    modelId = spec.id,
-                                    status = ModelDownloadStatus.PAUSED,
-                                    bytesDownloaded = downloaded,
-                                    totalBytes = totalExpected,
-                                    messageFa = "دانلود متوقف شد؛ می‌توانید بعداً ادامه دهید."
-                                )
-                            )
-                            return@withContext Result.failure(PausedDownloadException(downloaded))
-                        }
-
-                        val read = input.read(buffer)
-                        if (cancelFlags[spec.id] == true) {
-                            fos.flush()
-                            fos.close()
-                            partFile.delete()
-                            updateProgress(
-                                ModelDownloadProgress(
-                                    modelId = spec.id,
-                                    status = ModelDownloadStatus.CANCELLED,
-                                    bytesDownloaded = 0L,
-                                    totalBytes = totalExpected,
-                                    messageFa = "دانلود لغو شد."
-                                )
-                            )
-                            return@withContext Result.failure(CancellationException("Download cancelled"))
-                        }
-                        if (pauseFlags[spec.id] == true || !coroutineContext.isActive) {
-                            fos.flush()
-                            fos.fd.sync()
-                            updateProgress(
-                                ModelDownloadProgress(
-                                    modelId = spec.id,
-                                    status = ModelDownloadStatus.PAUSED,
-                                    bytesDownloaded = downloaded,
-                                    totalBytes = totalExpected,
-                                    messageFa = "دانلود متوقف شد؛ می‌توانید بعداً ادامه دهید."
-                                )
-                            )
-                            return@withContext Result.failure(PausedDownloadException(downloaded))
-                        }
-                        if (read == -1) break
-
-                        if (downloaded + read > effectiveByteCeiling) {
-                            fos.flush()
-                            fos.close()
-                            storageManager.discardCorruptedStagingFile(partFile, spec.id, "STREAM_EXCEEDED_BYTE_CEILING")
-                            throw IOException("حجم دریافت‌شده از سقف مجاز فایل مدل بیشتر شد؛ فایل معیوب حذف گردید.")
-                        }
-
-                        fos.write(buffer, 0, read)
-                        downloaded += read
-
-                        if (downloaded - lastEmitBytes >= 256 * 1024 || downloaded == totalExpected) {
-                            lastEmitBytes = downloaded
-                            updateProgress(
-                                ModelDownloadProgress(
-                                    modelId = spec.id,
-                                    status = ModelDownloadStatus.DOWNLOADING,
-                                    bytesDownloaded = downloaded,
-                                    totalBytes = totalExpected,
-                                    messageFa = "در حال دانلود مدل…"
-                                )
-                            )
-                        }
-                    }
-                    fos.flush()
-                    fos.fd.sync()
-                }
-
-                if (spec.fileSizeBytes > 0L && downloaded < spec.fileSizeBytes) {
-                    throw IOException("اتصال دانلود پیش از تکمیل فایل قطع شد؛ پیشرفت ذخیره شد و قابل ادامه است.")
-                }
-
-                LocalAiSafeLogger.info(
-                    component = "ModelDownloader",
-                    event = "download_staged",
-                    metadata = mapOf("modelId" to spec.id, "bytes" to downloaded)
-                )
-                updateProgress(
-                    ModelDownloadProgress(
-                        modelId = spec.id,
-                        status = ModelDownloadStatus.VALIDATING,
-                        bytesDownloaded = downloaded,
-                        totalBytes = totalExpected,
-                        messageFa = "دانلود کامل شد؛ در حال بررسی SHA-256…"
-                    )
-                )
-                Result.success(partFile)
             }
-        } catch (e: PausedDownloadException) {
-            Result.failure(e)
+            throw lastError ?: IOException("دریافت مدل ناموفق بود.")
         } catch (e: CancellationException) {
+            if (transfer.cancel) {
+                val cleared = !part.exists() || part.delete()
+                metadataFile(part).delete()
+                emitProgress(spec, part, if (cleared) ModelDownloadStatus.CANCELLED else ModelDownloadStatus.FAILED,
+                    if (cleared) "دانلود لغو و فایل موقت حذف شد." else "حذف فایل موقت کامل نشد.")
+            } else emitProgress(spec, part, ModelDownloadStatus.PAUSED, "دانلود متوقف شد؛ بایت‌های ذخیره‌شده قابل ادامه‌اند.")
             throw e
         } catch (e: Exception) {
-            LocalAiSafeLogger.error("ModelDownloader", "download_failed", e, mapOf("modelId" to spec.id))
-            val savedBytes = if (partFile.exists()) partFile.length() else 0L
-            updateProgress(
-                ModelDownloadProgress(
-                    modelId = spec.id,
-                    status = ModelDownloadStatus.FAILED,
-                    bytesDownloaded = savedBytes,
-                    totalBytes = spec.fileSizeBytes,
-                    messageFa = e.message ?: "خطا در اتصال اینترنت؛ پیشرفت دانلود ذخیره شد و قابل ادامه است."
-                )
-            )
+            if (e is DownloadIntegrityException) {
+                // A complete-but-corrupt artifact cannot be resumed safely. Remove only the
+                // invalid payload; the identity sidecar remains so a later attempt starts at 0
+                // with the same pinned artifact.
+                storageManager.discardCorruptedStagingFile(part, spec.id, e.code)
+            }
+            val status = when (e) {
+                is UserCancelledDownload -> {
+                    val removed = !part.exists() || part.delete()
+                    metadataFile(part).delete()
+                    if (removed) ModelDownloadStatus.CANCELLED else ModelDownloadStatus.FAILED
+                }
+                is PausedDownloadException, is WifiOnlyRequiredException, is RetryLaterException -> ModelDownloadStatus.PAUSED
+                else -> ModelDownloadStatus.FAILED
+            }
+            emitProgress(spec, part, status, e.message ?: "دریافت ناموفق بود؛ پیشرفت محفوظ است.")
+            LocalAiSafeLogger.error("ModelDownloader", "download_stopped", e, mapOf("modelId" to spec.id))
             Result.failure(e)
+        } finally {
+            transfer.response?.close()
+            transfer.openingThread?.let { httpClient.cancelOpenRequest(it) }
+            transfers.remove(spec.id, transfer)
         }
     }
 
-    internal fun restoreResumableProgress(spec: ModelSpec, bytesDownloaded: Long) {
-        val current = _progress.value[spec.id]
-        val isActive = current?.status == ModelDownloadStatus.DOWNLOADING ||
-            current?.status == ModelDownloadStatus.VALIDATING ||
-            current?.status == ModelDownloadStatus.INSTALLING
-        if (isActive) return
-        updateProgress(
-            ModelDownloadProgress(
-                modelId = spec.id,
-                status = ModelDownloadStatus.PAUSED,
-                bytesDownloaded = bytesDownloaded,
-                totalBytes = spec.fileSizeBytes,
-                messageFa = "دانلود ناتمام بازیابی شد؛ برای ادامه ضربه بزنید."
-            )
-        )
+    private fun preparePartial(spec: ModelSpec, part: File) {
+        val metadata = metadataFile(part)
+        var metadataMatches = false
+        if (metadata.exists()) {
+            val identity = runCatching { JSONObject(metadata.readText()) }.getOrNull()
+            if (identity == null || identity.optString("sha256") != spec.sha256 || identity.optLong("size") != spec.fileSizeBytes) {
+                check(storageManager.discardCorruptedStagingFile(part, spec.id, "ARTIFACT_CHANGED"))
+                check(metadata.delete()) { "حذف هویت قدیمی دانلود ممکن نشد." }
+            } else metadataMatches = true
+        }
+        if (part.exists() && (part.length() > spec.fileSizeBytes || (part.length() >= 8 && !hasValidLiteRtLmHeader(part)))) {
+            check(storageManager.discardCorruptedStagingFile(part, spec.id, "INVALID_PARTIAL"))
+        }
+        if (metadataMatches) return
+        val tmp = File(metadata.parentFile, metadata.name + ".tmp")
+        FileOutputStream(tmp).use { out ->
+            out.write(JSONObject().put("version", 1).put("sha256", spec.sha256).put("size", spec.fileSizeBytes).toString().toByteArray())
+            out.fd.sync()
+        }
+        check(tmp.renameTo(metadata)) { "امکان ذخیرهٔ هویت دانلود ناتمام وجود ندارد." }
     }
 
-    internal fun updateExternalStatus(progress: ModelDownloadProgress) {
-        updateProgress(progress)
+    private suspend fun checkControl(t: Transfer, part: File, wifiOnly: () -> Boolean) {
+        if (t.cancel) throw UserCancelledDownload()
+        if (t.pause) throw PausedDownloadException(part.length())
+        coroutineContext.ensureActive()
+        if (wifiOnly() && !networkPolicy.isUnmeteredNetworkAvailable()) throw WifiOnlyRequiredException()
     }
 
-    private fun hasValidLiteRtLmHeader(file: File): Boolean {
-        return runCatching {
-            val header = ByteArray(8)
-            val read = file.inputStream().use { it.read(header) }
-            read == 8 && String(header, Charsets.US_ASCII) == "LITERTLM"
-        }.getOrDefault(false)
-    }
-
-    private fun openWithValidatedRedirects(initialUrl: String, rangeStartByte: Long): HttpDownloadStream {
-        var currentUrl = initialUrl
-        for (hop in 0..MAX_REDIRECT_HOPS) {
-            validateUrlAllowed(currentUrl).getOrThrow()
-            val response = httpClient.openGet(currentUrl, rangeStartByte)
-            val code = response.responseCode
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                val loc = response.redirectLocation
-                response.close()
-                if (loc.isNullOrBlank()) {
-                    throw SecurityException("تغییر مسیر نامعتبر بدون نشانی مقصد.")
-                }
-                val resolved = runCatching { URI(currentUrl).resolve(loc).toString() }.getOrElse {
-                    throw SecurityException("نشانی تغییر مسیر نامعتبر است.")
-                }
-                validateUrlAllowed(resolved).getOrThrow()
-                currentUrl = resolved
-                continue
+    private suspend fun transferAttempt(spec: ModelSpec, source: ModelDownloadSource, part: File, t: Transfer, wifiOnly: () -> Boolean) {
+        val start = part.length()
+        val response = openWithValidatedRedirects(source, start, t, part, wifiOnly)
+        t.response = response
+        try { response.use { r ->
+            checkControl(t, part, wifiOnly)
+            if (!r.contentEncoding.isNullOrBlank() && !r.contentEncoding.equals("identity", true)) {
+                throw DownloadProtocolException("پاسخ فشرده برای ادامهٔ بایتی دانلود مجاز نیست.")
             }
-            return response
+            val partial = r.responseCode == 206
+            val expectedBody = when (r.responseCode) {
+                206 -> {
+                    if (start == 0L) throw DownloadProtocolException("پاسخ 206 بدون درخواست ادامه دریافت شد.")
+                    val range = parseAndValidateContentRange(r.contentRange, start, spec.fileSizeBytes).getOrThrow()
+                    range.endByte - range.startByte + 1L
+                }
+                200 -> spec.fileSizeBytes
+                416 -> {
+                    if (part.length() == spec.fileSizeBytes && r.contentRange == "bytes */${spec.fileSizeBytes}") return
+                    throw DownloadProtocolException("بازهٔ فایل نیمه‌تمام توسط سرور پذیرفته نشد؛ بایت‌ها حفظ شدند.")
+                }
+                else -> throw HttpStatusException(r.responseCode, parseRetryAfter(r.retryAfter))
+            }
+            if (r.contentLength >= 0 && r.contentLength != expectedBody) throw DownloadProtocolException("طول پاسخ با بازه و اندازهٔ مدل سازگار نیست.")
+            val input = r.inputStream ?: throw IOException("پاسخ فاقد جریان داده است.")
+            val prefix = if (!partial && start > 0) start else 0L
+            if (prefix > 0) comparePrefix(input, part, prefix, t, wifiOnly)
+            var received = prefix
+            var sinceSync = 0L
+            val buffer = ByteArray(64 * 1024)
+            diskWrite { FileOutputStream(part, true) }.use { out ->
+                try {
+                    while (true) {
+                        checkControl(t, part, wifiOnly)
+                        val count = input.read(buffer)
+                        checkControl(t, part, wifiOnly)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        if (count.toLong() > expectedBody - received || count.toLong() > spec.fileSizeBytes - part.length()) {
+                            // Preserve the previously validated prefix; remove only this invalid response's bytes.
+                            throw DownloadProtocolException("پاسخ بیش از بازهٔ اعلام‌شده داده فرستاد.")
+                        }
+                        diskWrite { out.write(buffer, 0, count) }
+                        received += count
+                        sinceSync += count
+                        if (sinceSync >= 4L * 1024 * 1024) { diskWrite { out.fd.sync() }; sinceSync = 0 }
+                        if (sinceSync % (256 * 1024) < count || part.length() == spec.fileSizeBytes) {
+                            emitProgress(spec, part, ModelDownloadStatus.DOWNLOADING, "در حال دانلود مدل…")
+                        }
+                    }
+                } finally { diskWrite { out.flush(); out.fd.sync() } }
+            }
+            if (received != expectedBody) throw IOException("اتصال پیش از تکمیل پاسخ قطع شد؛ بایت‌ها ذخیره شدند.")
+        } } catch (e: DownloadProtocolException) {
+            if (start == 0L) storageManager.discardCorruptedStagingFile(part, spec.id, "INVALID_HTTP_BODY")
+            else if (part.exists() && part.length() > start) RandomAccessFile(part, "rw").use { it.setLength(start); it.fd.sync() }
+            throw e
+        } finally { t.response = null }
+    }
+
+    private suspend fun comparePrefix(input: InputStream, part: File, count: Long, t: Transfer, wifiOnly: () -> Boolean) {
+        part.inputStream().use { local ->
+            val remote = ByteArray(64 * 1024)
+            val saved = ByteArray(remote.size)
+            var remaining = count
+            while (remaining > 0L) {
+                checkControl(t, part, wifiOnly)
+                val n = input.read(remote, 0, minOf(remote.size.toLong(), remaining).toInt())
+                if (n < 0) throw IOException("پاسخ پیش از تطبیق فایل نیمه‌تمام قطع شد.")
+                if (n == 0) continue
+                var offset = 0
+                while (offset < n) {
+                    val read = local.read(saved, offset, n - offset)
+                    if (read <= 0) throw DownloadProtocolException("فایل نیمه‌تمام هم‌زمان تغییر کرد.")
+                    offset += read
+                }
+                for (i in 0 until n) if (remote[i] != saved[i]) throw DownloadProtocolException("منبع، بایت‌های متفاوتی ارائه کرد؛ فایل نیمه‌تمام حفظ شد.")
+                remaining -= n
+            }
+        }
+    }
+
+    private suspend fun openWithValidatedRedirects(source: ModelDownloadSource, offset: Long, t: Transfer, part: File, wifiOnly: () -> Boolean): HttpDownloadStream {
+        var current = source.url
+        for (hop in 0..MAX_REDIRECT_HOPS) {
+            checkControl(t, part, wifiOnly)
+            val uri = validateUrlAllowed(current).getOrThrow()
+            if (uri.host.lowercase(Locale.ROOT) !in ModelDownloadSources.redirectHosts(source)) throw SecurityException("تغییر مسیر خارج از منابع مجاز این فراهم‌کننده است.")
+            t.openingThread = Thread.currentThread().id
+            val r = try { httpClient.openGet(current, offset) } finally { t.openingThread = null }
+            t.response = r
+            if (r.responseCode !in setOf(301, 302, 303, 307, 308)) return r
+            val location = r.redirectLocation
+            r.close()
+            t.response = null
+            if (location.isNullOrBlank()) throw SecurityException("تغییر مسیر بدون مقصد معتبر است.")
+            current = try { uri.resolve(location).toString() } catch (_: Exception) { throw SecurityException("مقصد تغییر مسیر نامعتبر است.") }
         }
         throw SecurityException("تعداد تغییر مسیرهای دانلود بیش از حد مجاز است.")
     }
 
-    private fun updateProgress(progress: ModelDownloadProgress) {
-        _progress.value = _progress.value + (progress.modelId to progress)
+    private inline fun <T> diskWrite(block: () -> T): T = try { block() }
+        catch (e: IOException) { throw StorageWriteException(e) }
+
+    private fun isRetryable(e: Exception): Boolean = when (e) {
+        is SSLException, is SecurityException, is DownloadProtocolException, is StorageWriteException -> false
+        is HttpStatusException -> e.code == 408 || e.code == 429 || e.code in setOf(500, 502, 503, 504)
+        else -> e is IOException
+    }
+    private fun parseRetryAfter(raw: String?): Long {
+        if (raw == null) return 0
+        raw.trim().toLongOrNull()?.let { return it.coerceIn(0, Long.MAX_VALUE / 1000) * 1000 }
+        return runCatching {
+            val format = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply { timeZone = TimeZone.getTimeZone("GMT"); isLenient = false }
+            ((format.parse(raw)?.time ?: nowMillis()) - nowMillis()).coerceAtLeast(0L)
+        }.getOrDefault(0L)
+    }
+    private fun verifyCompletedArtifact(spec: ModelSpec, part: File) {
+        if (!part.exists() || !part.isFile || part.length() != spec.fileSizeBytes) {
+            throw DownloadIntegrityException(
+                code = "SIZE_MISMATCH",
+                message = "اندازهٔ فایل نهایی با اندازهٔ رسمی مدل مطابقت ندارد."
+            )
+        }
+        val expectedSha = spec.sha256?.trim()?.lowercase(Locale.ROOT)
+            ?: throw DownloadIntegrityException("MISSING_SHA256", "هش SHA-256 مدل مشخص نشده است.")
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        FileInputStream(part).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                digest.update(buffer, 0, read)
+            }
+        }
+        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+        if (actualSha != expectedSha) {
+            throw DownloadIntegrityException("CHECKSUM_MISMATCH", "SHA-256 فایل نهایی با پین رسمی مدل مطابقت ندارد.")
+        }
     }
 
-    class PausedDownloadException(val bytesSaved: Long) : IOException("Download paused at $bytesSaved bytes")
+    private fun metadataFile(part: File) = File(part.parentFile, part.name + ".metadata")
+    private fun hasValidLiteRtLmHeader(file: File): Boolean = runCatching {
+        val bytes = ByteArray(8)
+        file.inputStream().use { it.read(bytes) == 8 && String(bytes, Charsets.US_ASCII) == "LITERTLM" }
+    }.getOrDefault(false)
+    private fun emitProgress(spec: ModelSpec, part: File, status: ModelDownloadStatus, message: String) =
+        updateProgress(ModelDownloadProgress(spec.id, status, if (part.exists()) part.length() else 0L, spec.fileSizeBytes, message))
+    private fun updateProgress(progress: ModelDownloadProgress) { _progress.update { it + (progress.modelId to progress) } }
+    internal fun updateExternalStatus(progress: ModelDownloadProgress) = updateProgress(progress)
+    internal fun restoreResumableProgress(spec: ModelSpec, bytesDownloaded: Long) {
+        if (spec.id in transfers || _progress.value[spec.id]?.status in setOf(ModelDownloadStatus.DOWNLOADING, ModelDownloadStatus.RETRYING, ModelDownloadStatus.VALIDATING, ModelDownloadStatus.INSTALLING)) return
+        updateProgress(ModelDownloadProgress(spec.id, ModelDownloadStatus.PAUSED, bytesDownloaded, spec.fileSizeBytes, "دانلود ناتمام بازیابی شد؛ برای ادامه ضربه بزنید."))
+    }
 
-    class WifiOnlyRequiredException : IOException(
-        "دانلود مدل فقط از طریق شبکه Wi-Fi فعال است. به Wi-Fi متصل شوید یا گزینه «فقط روی Wi-Fi» را غیرفعال کنید."
-    )
+    class PausedDownloadException(val bytesSaved: Long) : IOException("دانلود متوقف شد؛ $bytesSaved بایت ذخیره شده است.")
+    class WifiOnlyRequiredException : IOException("دانلود مدل فقط با Wi-Fi بدون تعرفه فعال است. به Wi-Fi متصل شوید یا «فقط روی Wi-Fi» را غیرفعال کنید.")
+    private class UserCancelledDownload : IOException("دانلود توسط شما لغو شد.")
+    private class RetryLaterException(ms: Long) : IOException("سرور درخواست انتظار ${ms / 1000} ثانیه‌ای کرده است؛ بایت‌ها حفظ شدند و می‌توانید بعداً ادامه دهید.")
+    private class StorageWriteException(cause: IOException) : IOException("نوشتن فایل مدل روی حافظه ممکن نشد؛ فضای آزاد و سلامت حافظه را بررسی کنید.", cause)
+    private class DownloadProtocolException(message: String) : IOException(message)
+    private class DownloadIntegrityException(
+        val code: String,
+        message: String
+    ) : IOException(message)
 
     companion object {
         const val MAX_REDIRECT_HOPS = 5
-        const val DEFAULT_MAX_DOWNLOAD_BYTES = 8L * 1024L * 1024L * 1024L // 8 GiB hard safety ceiling
-
+        const val DEFAULT_MAX_DOWNLOAD_BYTES = 8L * 1024 * 1024 * 1024
         private val CONTENT_RANGE_REGEX = Regex("""^bytes\s+(\d+)-(\d+)/(\d+|\*)$""", RegexOption.IGNORE_CASE)
-
-        val DEFAULT_ALLOWED_HOSTS: Set<String> = setOf(
-            "huggingface.co",
-            "cdn-lfs.hf.co",
-            "cdn-lfs-us-1.hf.co",
-            "cdn-lfs-eu-1.hf.co",
-            "cas-bridge.xethub.hf.co",
-            "transfer.xethub.hf.co"
-        )
+        val DEFAULT_ALLOWED_HOSTS = ModelDownloadSources.huggingFaceHosts + "hf-mirror.com"
     }
 }

@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.WorkerParameters
 import com.hadafmand.app.HadafmandApplication
 import com.hadafmand.app.R
@@ -69,14 +70,24 @@ class ReminderNotificationWorker(
                     Result.success()
                 }
                 is ReminderDeliveryEvaluation.Deliver -> {
-                    postLocalNotificationIfPermitted(
-                        context = applicationContext,
-                        reminderId = evaluation.reminderId,
-                        title = evaluation.title,
-                        body = evaluation.body
-                    )
-                    container.reminderRepository.markDelivered(evaluation.reminderId)
-                    Result.success()
+                    val posted = postAndMarkDelivered(
+                        evaluation = evaluation,
+                        reminderRepository = container.reminderRepository
+                    ) {
+                        postLocalNotificationIfPermitted(
+                            context = applicationContext,
+                            reminderId = evaluation.reminderId,
+                            title = evaluation.title,
+                            body = evaluation.body
+                        )
+                    }
+                    if (posted) {
+                        Result.success()
+                    } else {
+                        // Keep the DB row enabled and undelivered. Startup reconciliation retries
+                        // after permission/channel settings change, without a background retry loop.
+                        Result.success(Data.Builder().putString(KEY_DELIVERY_STATUS, "permission_blocked").build())
+                    }
                 }
             }
         } catch (ce: CancellationException) {
@@ -88,6 +99,7 @@ class ReminderNotificationWorker(
 
     companion object {
         const val KEY_REMINDER_ID: String = "reminder_id"
+        const val KEY_DELIVERY_STATUS: String = "delivery_status"
         const val CHANNEL_ID: String = "hadafmand_study_reminders"
         const val CHANNEL_NAME: String = "یادآورهای تحصیلی هدفمند"
 
@@ -177,6 +189,17 @@ class ReminderNotificationWorker(
             }
         }
 
+        /** A blocked post is not delivery and remains eligible for explicit startup catch-up. */
+        internal suspend fun postAndMarkDelivered(
+            evaluation: ReminderDeliveryEvaluation.Deliver,
+            reminderRepository: ReminderRepository,
+            post: () -> Boolean
+        ): Boolean {
+            if (!post()) return false
+            reminderRepository.markDelivered(evaluation.reminderId)
+            return true
+        }
+
         fun ensureNotificationChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -205,6 +228,14 @@ class ReminderNotificationWorker(
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
                 if (!granted) return false
+            }
+            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return false
+                if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) {
+                    return false
+                }
             }
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)

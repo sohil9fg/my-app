@@ -138,7 +138,7 @@ class AndroidDeviceTelemetryProvider(
         )
 
         val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
-        val isArm64 = abis.any { it.equals("arm64-v8a", ignoreCase = true) }
+        val isArm64 = android.os.Process.is64Bit() && abis.any { it.equals("arm64-v8a", ignoreCase = true) }
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Build.SOC_MODEL?.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }

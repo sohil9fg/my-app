@@ -102,8 +102,14 @@ class LocalAiModelsViewModel(
 
     fun setSelectionMode(mode: ModelSelectionMode) {
         viewModelScope.launch {
-            modelManager.setSelectionMode(mode)
-            statusMessageFlow.value = "حالت انتخاب مدل به «${mode.labelFa}» تغییر یافت."
+            try {
+                modelManager.setSelectionMode(mode)
+                statusMessageFlow.value = "حالت انتخاب مدل به «${mode.labelFa}» تغییر یافت."
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (error: Exception) {
+                errorMessageFlow.value = error.message ?: "تغییر حالت انتخاب مدل ناموفق بود."
+            }
         }
     }
 
@@ -112,6 +118,14 @@ class LocalAiModelsViewModel(
             preferencesRepository.setAcceleratorPreference(pref)
             statusMessageFlow.value = "تنظیم شتاب‌دهنده پردازش به «${pref.labelFa}» تغییر یافت و در پاسخ بعدی اعمال می‌شود."
         }
+    }
+
+    fun setDownloadSource(source: com.hadafmand.app.core.localai.model.ModelDownloadSourceId) {
+        viewModelScope.launch { preferencesRepository.setDownloadSource(source) }
+    }
+
+    fun setMirrorDownloadsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setMirrorDownloadsEnabled(enabled) }
     }
 
     fun setWifiOnlyDownloads(enabled: Boolean) {
@@ -157,7 +171,7 @@ class LocalAiModelsViewModel(
 
     fun cancelDownload(modelId: String) {
         modelManager.cancelDownload(modelId)
-        statusMessageFlow.value = "دانلود لغو شد و فایل موقت حذف گردید."
+        statusMessageFlow.value = "درخواست لغو ثبت شد؛ نتیجهٔ حذف فایل موقت در وضعیت دانلود نمایش داده می‌شود."
     }
 
     fun importLocalModelUri(context: Context, uri: Uri, targetSpec: ModelSpec? = null) {
@@ -166,7 +180,7 @@ class LocalAiModelsViewModel(
             statusMessageFlow.value = null
             errorMessageFlow.value = null
             try {
-                val fileName = queryFileName(context, uri)
+                val fileName = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { queryFileName(context, uri) }
                 when (val res = modelManager.importLocalModelFromSaf(context, uri, targetSpec, fileName)) {
                     is ModelInstallResult.Success -> {
                         statusMessageFlow.value = "مدل محلی «${res.record.displayNameFa}» راستی‌آزمایی و نصب شد."
@@ -175,9 +189,9 @@ class LocalAiModelsViewModel(
                         errorMessageFlow.value = res.messageFa
                     }
                 }
-            } finally {
-                isBusyFlow.value = false
-            }
+            } catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
+            catch (_: Exception) { errorMessageFlow.value = "خواندن یا نصب فایل انتخاب‌شده ممکن نشد؛ فایل قبلی حفظ شد." }
+            finally { isBusyFlow.value = false }
         }
     }
 
@@ -205,6 +219,10 @@ class LocalAiModelsViewModel(
                 } else {
                     errorMessageFlow.value = res.messageFa
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (error: Exception) {
+                errorMessageFlow.value = error.message ?: "حذف مدل ناموفق بود؛ مدل بارگذاری‌شده آزاد نشد."
             } finally {
                 isBusyFlow.value = false
             }
@@ -318,6 +336,33 @@ class LocalAiModelsViewModel(
     }
 
     companion object {
+        /**
+         * Cold-start lazy factory (MEDIUM-04): defers evaluating `AppContainer` Local AI providers
+         * until the user actually navigates to the Local AI models screen.
+         */
+        fun lazyFactory(
+            modelManagerProvider: () -> ModelManager,
+            preferencesRepositoryProvider: () -> LocalAiPreferencesRepository,
+            conversationRepositoryProvider: () -> ConversationRepository,
+            memoryStoreProvider: () -> ConversationMemoryStore,
+            attachmentVaultProvider: () -> LocalAiAttachmentVault,
+            orchestratorProvider: () -> LocalAIOrchestrator? = { null },
+            modelStorageManagerProvider: () -> ModelStorageManager? = { null }
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return LocalAiModelsViewModel(
+                    modelManager = modelManagerProvider(),
+                    preferencesRepository = preferencesRepositoryProvider(),
+                    conversationRepository = conversationRepositoryProvider(),
+                    memoryStore = memoryStoreProvider(),
+                    attachmentVault = attachmentVaultProvider(),
+                    orchestrator = orchestratorProvider(),
+                    modelStorageManager = modelStorageManagerProvider()
+                ) as T
+            }
+        }
+
         fun factory(
             modelManager: ModelManager,
             preferencesRepository: LocalAiPreferencesRepository,

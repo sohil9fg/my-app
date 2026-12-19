@@ -238,6 +238,9 @@ class ManageCalendarUseCase(
 
     suspend fun removeOverlay(id: String): Boolean = overlayStore.removeOverlay(id)
 
+    suspend fun removeOverlayIfUnchanged(expected: CalendarDayOverlay): Boolean =
+        overlayStore.removeOverlayIfUnchanged(expected)
+
     fun weekDaysContaining(jalaliDateInt: Int): List<JalaliDate> {
         val target = calendarEngine.parseJalaliDateInt(jalaliDateInt)
         val weekdayIdx = calendarEngine.weekdayOf(target).indexFromSaturday

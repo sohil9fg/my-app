@@ -1,5 +1,7 @@
 package com.hadafmand.app.localai
 
+import com.hadafmand.app.RoomTestIoRule
+import org.junit.Rule
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
@@ -85,6 +87,8 @@ import javax.crypto.spec.SecretKeySpec
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class EncryptedConversationAndSecurityTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var context: Context
     private lateinit var sandboxDir: File
@@ -160,7 +164,6 @@ class EncryptedConversationAndSecurityTest {
         )
         db = Room.inMemoryDatabaseBuilder(context, HadafmandDatabase::class.java)
             .addCallback(HadafmandDatabase.createInitialSeedCallback(nowUtcMillisProvider = { fixedClock.currentEpochUtcMillis() }))
-            .allowMainThreadQueries()
             .build()
         val metadataRepo = MetadataRepository(db, db.systemMetadataDao(), db.studentProfileDao(), fixedClock)
         academicRepo = AcademicRepository(

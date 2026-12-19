@@ -1,5 +1,6 @@
 package com.hadafmand.app
 
+import org.junit.Rule
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -35,6 +36,8 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AssignmentsAndExamsFlowTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var context: Context
     private lateinit var db: HadafmandDatabase
@@ -56,7 +59,6 @@ class AssignmentsAndExamsFlowTest {
         )
         db = Room.inMemoryDatabaseBuilder(context, HadafmandDatabase::class.java)
             .addCallback(HadafmandDatabase.createInitialSeedCallback(nowUtcMillisProvider = { fixedClock.currentEpochUtcMillis() }))
-            .allowMainThreadQueries()
             .build()
         academicRepository = AcademicRepository(
             database = db,

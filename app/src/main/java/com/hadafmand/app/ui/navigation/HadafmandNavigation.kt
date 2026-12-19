@@ -456,6 +456,8 @@ private fun HadafmandNavHost(
                         onPreviewHolidayPackUri = { uri -> vm.previewOfficialHolidayPackFromUri(context, uri) },
                         onApprovePendingHolidayPack = vm::approvePendingHolidayPack,
                         onDismissPendingHolidayPack = vm::dismissPendingHolidayPack,
+                        onSelectPrayerCity = vm::selectPrayerCity,
+                        onSyncPrayerTimesApi = vm::syncDisplayedMonthPrayerTimesFromApi,
                         onDismissMessages = vm::dismissMessages
                     )
                 }
@@ -484,6 +486,7 @@ private fun HadafmandNavHost(
                         onSearchQueryChanged = vm::updateSearchQuery,
                         onSaveAssignment = vm::saveAssignment,
                         onToggleAssignmentCompleted = vm::toggleAssignmentCompleted,
+                        onUpdateAssignmentActualMinutes = vm::recordAssignmentActualMinutes,
                         onDeleteAssignment = vm::deleteAssignment,
                         onSaveExam = vm::saveExam,
                         onRecordExamScore = vm::recordExamScore,
@@ -528,6 +531,7 @@ private fun HadafmandNavHost(
                         onDecideResearchApproval = vm::decideResearchApproval,
                         onAddResearchSource = vm::addResearchSource,
                         onAddResearchFinding = vm::addResearchFinding,
+                            onAddResearchUncertainty = vm::addResearchUncertainty,
                         onFinalizeResearchReport = vm::finalizeResearchReport,
                         onDeleteResearchProject = vm::deleteResearchProject,
                         onExportResearchPack = { pid, uri -> vm.exportResearchPackToUri(context, pid, uri) },
@@ -544,6 +548,11 @@ private fun HadafmandNavHost(
                     val chatCb = remember(chatVm, context, navController) {
                         LocalAiChatCallbacks(
                             onSendMessage = chatVm::sendMessage,
+                            onDownloadStarterModel = chatVm::downloadStarterModel,
+                            onDismissStarterOffer = chatVm::dismissStarterOffer,
+                            onPauseStarterDownload = chatVm::pauseStarterDownload,
+                            onCancelStarterDownload = chatVm::cancelStarterDownload,
+                            onConsumePreservedDraft = chatVm::consumePreservedDraft,
                             onStopGeneration = chatVm::stopGeneration,
                             onRetryLastMessage = chatVm::retryLastMessage,
                             onNewConversation = chatVm::startNewConversation,
@@ -660,6 +669,8 @@ private fun HadafmandNavHost(
                         onSetSelectionMode = modelsVm::setSelectionMode,
                         onSetAccelerator = modelsVm::setAcceleratorPreference,
                         onSetWifiOnlyDownloads = modelsVm::setWifiOnlyDownloads,
+                        onSetDownloadSource = modelsVm::setDownloadSource,
+                        onSetMirrorDownloadsEnabled = modelsVm::setMirrorDownloadsEnabled,
                         onStartDownload = modelsVm::startDownload,
                         onPauseDownload = modelsVm::pauseDownload,
                         onCancelDownload = modelsVm::cancelDownload,

@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.hadafmand.app.core.localai.model.LocalAiModelState
@@ -127,6 +128,8 @@ class LocalAiUiAndNavigationTest {
         composeTestRule.onNodeWithTag("smart_tab_planner").assertIsDisplayed()
         composeTestRule.onNodeWithTag("smart_tab_local_ai").assertIsDisplayed()
         composeTestRule.onNodeWithTag("local_ai_chat_section").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("local_ai_image_generation_card").assertIsDisplayed()
+        composeTestRule.onNodeWithText("تولید تصویر آفلاین").assertIsDisplayed()
         composeTestRule.onNodeWithTag("local_ai_open_models_button").performClick()
         assertTrue(openedModels)
     }

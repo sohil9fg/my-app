@@ -267,6 +267,30 @@ class ConversationRepository(
         return File(conversationsDir, "conv_${safeId}_v1.enc")
     }
 
+    /**
+     * Collects all attachment vault filenames referenced by persisted conversations.
+     * Fail-closed: returns `null` if the index or any conversation file cannot be decrypted so
+     * orphan garbage collection NEVER deletes attachments belonging to temporarily unreadable chats.
+     */
+    suspend fun collectAllReferencedAttachmentPaths(): Set<String>? = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            try {
+                val summaries = readIndexOrThrowLocked()
+                val referenced = mutableSetOf<String>()
+                for (summary in summaries) {
+                    val conv = readConversationOrThrowLocked(summary.id) ?: continue
+                    conv.messages.forEach { msg ->
+                        msg.attachments.mapNotNull { it.vaultRelativePath }.forEach { referenced += it }
+                    }
+                }
+                referenced
+            } catch (e: LocalAiCryptoException) {
+                recordCryptoError(e)
+                null
+            }
+        }
+    }
+
     fun migrationTargets(): List<Pair<File, ByteArray>> = buildList {
         if (indexFile.exists()) add(indexFile to INDEX_AAD)
         conversationsDir.listFiles()?.forEach { file ->

@@ -117,6 +117,7 @@ class OnboardingFlowAndPersistenceTest {
         }
         return Room.databaseBuilder(context, HadafmandDatabase::class.java, dbName)
             .setJournalMode(androidx.room.RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .allowMainThreadQueries()
             .addMigrations(*HadafmandMigrations.ALL_MIGRATIONS)
             .addCallback(
                 HadafmandDatabase.createInitialSeedCallback(
@@ -124,7 +125,6 @@ class OnboardingFlowAndPersistenceTest {
                     generationIdProvider = { "gen-p3b-test" }
                 )
             )
-            .allowMainThreadQueries()
             .build()
     }
 

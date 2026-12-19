@@ -1,5 +1,7 @@
 package com.hadafmand.app.data
 
+import com.hadafmand.app.RoomTestIoRule
+import org.junit.Rule
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -31,6 +33,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class RepositoryCrudAndFlowTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var database: HadafmandDatabase
     private lateinit var calendarEngine: JalaliCalendarEngine
@@ -54,7 +58,6 @@ class RepositoryCrudAndFlowTest {
                     generationIdProvider = { "gen-crud-test-1" }
                 )
             )
-            .allowMainThreadQueries()
             .build()
 
         metadataRepository = MetadataRepository(

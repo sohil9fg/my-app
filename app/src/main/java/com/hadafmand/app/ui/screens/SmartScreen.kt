@@ -68,6 +68,7 @@ data class SmartHubCallbacks(
     val onDecideResearchApproval: (String, Boolean) -> Unit,
     val onAddResearchSource: (String, String, String, String?) -> Unit,
     val onAddResearchFinding: (String, String, String, FindingConfidenceLevel) -> Unit,
+    val onAddResearchUncertainty: (String, String) -> Unit = { _, _ -> },
     val onFinalizeResearchReport: (String) -> Unit,
     val onDeleteResearchProject: (String) -> Unit,
     val onExportResearchPack: (String, Uri) -> Unit,

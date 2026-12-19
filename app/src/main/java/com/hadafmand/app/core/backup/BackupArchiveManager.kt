@@ -2,11 +2,28 @@ package com.hadafmand.app.core.backup
 
 import android.content.Context
 import android.database.Cursor
+import android.graphics.BitmapFactory
+import com.hadafmand.app.core.calendar.JalaliCalendarEngine
+import com.hadafmand.app.core.calendar.JalaliDateIntValidator
+import com.hadafmand.app.core.calendar.SchoolClock
+import com.hadafmand.app.core.holidays.HolidayPackParser
+import com.hadafmand.app.core.holidays.HolidayPackSource
+import com.hadafmand.app.data.local.entity.*
+import com.hadafmand.app.data.repository.AcademicRepository
+import com.hadafmand.app.domain.schedule.TimetableImageFormat
+import com.hadafmand.app.domain.schedule.TimetableImageMetadata
+import com.hadafmand.app.domain.schedule.TimetableImageRemoveResult
+import com.hadafmand.app.domain.schedule.TimetableImageSaveResult
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.hadafmand.app.core.holidays.CalendarDayOverlay
 import com.hadafmand.app.core.holidays.CalendarHolidayLayer
 import com.hadafmand.app.core.holidays.CalendarOverlayStore
+import com.hadafmand.app.core.holidays.MonthlyCalendarCheckManager
+import com.hadafmand.app.core.holidays.MonthlyCalendarCheckSettings
+import com.hadafmand.app.core.holidays.OfficialHolidayPackManager
+import com.hadafmand.app.domain.schedule.TimetableImageSource
+import com.hadafmand.app.domain.schedule.TimetableImageState
 import com.hadafmand.app.core.preferences.AppThemeMode
 import com.hadafmand.app.core.preferences.StudyPreferences
 import com.hadafmand.app.core.preferences.StudyPreferencesRepository
@@ -103,7 +120,10 @@ class BackupArchiveManager(
     private val studyPreferencesRepository: StudyPreferencesRepository,
     private val themePreferencesRepository: ThemePreferencesRepository,
     private val nowUtcMillisProvider: () -> Long = { System.currentTimeMillis() },
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val timetableImageStore: TimetableImageStore? = null,
+    private val officialHolidayPackManager: OfficialHolidayPackManager? = null,
+    private val monthlyCalendarCheckManager: MonthlyCalendarCheckManager? = null
 ) {
     constructor(
         context: Context,
@@ -116,7 +136,10 @@ class BackupArchiveManager(
         studyPreferencesRepository: StudyPreferencesRepository,
         themePreferencesRepository: ThemePreferencesRepository,
         nowUtcMillisProvider: () -> Long = { System.currentTimeMillis() },
-        ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        timetableImageStore: TimetableImageStore? = null,
+        officialHolidayPackManager: OfficialHolidayPackManager? = null,
+        monthlyCalendarCheckManager: MonthlyCalendarCheckManager? = null
     ) : this(
         filesRootDir = context.applicationContext.filesDir,
         cacheRootDir = context.applicationContext.cacheDir,
@@ -129,7 +152,10 @@ class BackupArchiveManager(
         studyPreferencesRepository = studyPreferencesRepository,
         themePreferencesRepository = themePreferencesRepository,
         nowUtcMillisProvider = nowUtcMillisProvider,
-        ioDispatcher = ioDispatcher
+        ioDispatcher = ioDispatcher,
+        timetableImageStore = timetableImageStore,
+        officialHolidayPackManager = officialHolidayPackManager,
+        monthlyCalendarCheckManager = monthlyCalendarCheckManager
     )
 
     suspend fun exportEncryptedBackup(
@@ -147,10 +173,25 @@ class BackupArchiveManager(
             val overlays = calendarOverlayStore.getAllOverlays()
             val auditEntries = operationAuditStore.exportAll()
             val researchProjects = researchStore.exportAll()
-            val studyPrefs = runCatching { studyPreferencesRepository.getStudyPreferences() }
-                .getOrDefault(StudyPreferences())
-            val themeMode = runCatching { themePreferencesRepository.themeModeFlow.first() }
-                .getOrDefault(AppThemeMode.SYSTEM)
+            val studyPrefs = studyPreferencesRepository.getStudyPreferences()
+            val themeMode = themePreferencesRepository.themeModeFlow.first()
+            val monthlyCheckSettings = monthlyCalendarCheckManager?.settingsFlow?.first()
+            val timetableImageExport: Pair<TimetableImageState.Available, ByteArray>? = timetableImageStore?.let { store ->
+                when (val state = store.loadTimetableImageState()) {
+                    is TimetableImageState.Available -> state to readArchiveFileBounded(state.file)
+                    TimetableImageState.NoImage -> null
+                    else -> throw IOException("تصویر برنامهٔ هفتگی قابل پشتیبان‌گیری معتبر نیست.")
+                }
+            }
+            val activeHolidayPackFile = File(
+                File(filesRootDir, OfficialHolidayPackManager.DEFAULT_STORAGE_SUBDIR),
+                OfficialHolidayPackManager.DEFAULT_ACTIVE_FILE_NAME
+            )
+            val activeHolidayPackBytes: ByteArray? = if (activeHolidayPackFile.exists() && activeHolidayPackFile.isFile) {
+                readArchiveFileBounded(activeHolidayPackFile)
+            } else {
+                null
+            }
 
             // Collect physical files for ACTIVE attachments
             val attachmentFilesToPack = LinkedHashMap<String, ByteArray>()
@@ -160,13 +201,20 @@ class BackupArchiveManager(
                 val row = attachmentsArray.getJSONObject(i)
                 val relPath = row.getString("relativeFilePath")
                 val fileName = relPath.removePrefix(AttachmentEntity.REQUIRED_RELATIVE_PREFIX)
+                val physical = File(activeGenDir, fileName)
+                if (!physical.exists()) {
+                    // Preserve a known missing attachment honestly, without changing the live database.
+                    row.put("lifecycleState", AttachmentLifecycleState.MISSING_FILE.name)
+                    continue
+                }
                 if (fileName !in attachmentFilesToPack) {
-                    val physical = File(activeGenDir, fileName)
-                    if (physical.exists() && physical.isFile) {
-                        val bytes = physical.readBytes()
-                        attachmentFilesToPack[fileName] = bytes
-                        attachmentChecksums[fileName] = sha256Hex(bytes)
+                    val length = physical.length()
+                    require(length <= MAX_TOTAL_UNCOMPRESSED_BYTES - attachmentFilesToPack.values.sumOf { it.size.toLong() }) {
+                        "حجم پیوست‌های پشتیبان بیش از سقف قابل‌بازیابی است."
                     }
+                    val bytes = readArchiveFileBounded(physical)
+                    attachmentFilesToPack[fileName] = bytes
+                    attachmentChecksums[fileName] = sha256Hex(bytes)
                 }
             }
 
@@ -185,6 +233,13 @@ class BackupArchiveManager(
                 put("researchProjectCount", researchProjects.size)
                 put("auditEntryCount", auditEntries.size)
                 put("attachmentChecksums", JSONObject(attachmentChecksums as Map<*, *>))
+                timetableImageExport?.let { (present, bytes) ->
+                    put("timetableImageFileName", present.metadata.fileName)
+                    put("timetableImageSha256", sha256Hex(bytes))
+                }
+                activeHolidayPackBytes?.let { bytes ->
+                    put("officialHolidayPackSha256", sha256Hex(bytes))
+                }
             }
 
             val auxiliaryJson = JSONObject().apply {
@@ -232,16 +287,36 @@ class BackupArchiveManager(
                         put(JSONObject(researchStore.exportProjectPackJson(p)).getJSONObject("project"))
                     }
                 })
+                monthlyCheckSettings?.let { mcs ->
+                    put("monthlyCalendarCheck", JSONObject().apply {
+                        put("isEnabled", mcs.isEnabled)
+                        put("lastCheckedAtUtcMillis", mcs.lastCheckedAtUtcMillis ?: JSONObject.NULL)
+                        put("lastCheckSummary", mcs.lastCheckSummary ?: JSONObject.NULL)
+                    })
+                }
+                timetableImageExport?.let { (available, _) ->
+                    put("timetableImage", JSONObject().apply {
+                        put("fileName", available.metadata.fileName)
+                        put("mimeType", available.metadata.mimeType)
+                        put("sha256Hex", available.metadata.sha256Hex)
+                    })
+                }
+                put("hasOfficialHolidayPack", activeHolidayPackBytes != null)
             }
 
+            val entries = linkedMapOf(
+                ENTRY_MANIFEST to manifest.toString().toByteArray(StandardCharsets.UTF_8),
+                ENTRY_DATABASE to dbDump.toString().toByteArray(StandardCharsets.UTF_8),
+                ENTRY_AUXILIARY to auxiliaryJson.toString().toByteArray(StandardCharsets.UTF_8)
+            )
+            attachmentFilesToPack.forEach { (name, bytes) -> entries["$ENTRY_ATTACHMENTS_PREFIX$name"] = bytes }
+            timetableImageExport?.let { (present, bytes) -> entries["$ENTRY_TIMETABLE_PREFIX${present.metadata.fileName}"] = bytes }
+            activeHolidayPackBytes?.let { entries[ENTRY_OFFICIAL_HOLIDAY_PACK] = it }
+            validateArchiveBudget(entries.mapValues { it.value.size.toLong() })
+            preflightArchive(entries)
             val zipOutBytes = ByteArrayOutputStream()
             ZipOutputStream(zipOutBytes).use { zos ->
-                writeZipEntry(zos, ENTRY_MANIFEST, manifest.toString().toByteArray(StandardCharsets.UTF_8))
-                writeZipEntry(zos, ENTRY_DATABASE, dbDump.toString().toByteArray(StandardCharsets.UTF_8))
-                writeZipEntry(zos, ENTRY_AUXILIARY, auxiliaryJson.toString().toByteArray(StandardCharsets.UTF_8))
-                for ((fileName, bytes) in attachmentFilesToPack) {
-                    writeZipEntry(zos, "$ENTRY_ATTACHMENTS_PREFIX$fileName", bytes)
-                }
+                entries.forEach { (name, bytes) -> writeZipEntry(zos, name, bytes) }
             }
 
             HdfbakFormat.encrypt(
@@ -262,15 +337,10 @@ class BackupArchiveManager(
     ): BackupPreview = withContext(ioDispatcher) {
         val (header, zipBytes) = HdfbakFormat.decrypt(encryptedBytes, passphrase)
         val unpacked = unpackAndValidateZipStrict(zipBytes)
-        val manifest = JSONObject(String(unpacked.getValue(ENTRY_MANIFEST), StandardCharsets.UTF_8))
-        validateManifestCompatibility(manifest)
-
-        val countsObj = manifest.getJSONObject("tableRowCounts")
-        val countsMap = LinkedHashMap<String, Int>()
-        for (tableName in EXPORT_TABLE_ORDER) {
-            countsMap[tableName] = countsObj.optInt(tableName, 0)
-        }
-        val checksumsObj = manifest.optJSONObject("attachmentChecksums") ?: JSONObject()
+        val validated = preflightArchive(unpacked)
+        val manifest = validated.manifest
+        val countsMap = validated.rowCounts
+        val checksumsObj = manifest.getJSONObject("attachmentChecksums")
 
         BackupPreview(
             formatVersion = manifest.getInt("formatVersion"),
@@ -292,17 +362,19 @@ class BackupArchiveManager(
         encryptedBytes: ByteArray,
         passphrase: CharArray,
         simulateCrashBeforeDbCommit: Boolean = false,
+        simulateCrashAfterDbCommitBeforeAuxiliary: Boolean = false,
         simulateCrashAfterDbCommitBeforeCleanup: Boolean = false
     ): BackupRestoreResult = withContext(ioDispatcher) {
         val (_, zipBytes) = HdfbakFormat.decrypt(encryptedBytes, passphrase)
         val unpacked = unpackAndValidateZipStrict(zipBytes)
-        val manifest = JSONObject(String(unpacked.getValue(ENTRY_MANIFEST), StandardCharsets.UTF_8))
-        validateManifestCompatibility(manifest)
-        val dbDump = JSONObject(String(unpacked.getValue(ENTRY_DATABASE), StandardCharsets.UTF_8))
-        val auxiliary = JSONObject(String(unpacked.getValue(ENTRY_AUXILIARY), StandardCharsets.UTF_8))
-        val checksumsObj = manifest.optJSONObject("attachmentChecksums") ?: JSONObject()
+        val validated = preflightArchive(unpacked)
+        val manifest = validated.manifest
+        val dbDump = validated.database
+        val auxiliary = validated.auxiliary
+        val checksumsObj = manifest.getJSONObject("attachmentChecksums")
 
         attachmentStorageManager.withStorageLock {
+            check(!recoveryMarkerFile().exists()) { "بازیابی قبلی هنوز نهایی نشده است؛ ابتدا بررسی سلامت را اجرا کنید." }
             val previousGenerationId = metadataRepository.getMetadata()?.activeAttachmentGenerationId
             val targetGenerationId = UUID.randomUUID().toString()
             val stagingDir = File(File(cacheRootDir, RESTORE_STAGING_DIR), targetGenerationId)
@@ -363,6 +435,20 @@ class BackupArchiveManager(
                     }
                 }
 
+                // 2b. Verify & durably stage auxiliary payload (auxiliary.json, timetable image, holiday pack)
+                // inside filesDir/restore_recovery/ BEFORE Room commit so crashes between DB commit and
+                // auxiliary restore can be deterministically replayed on startup (HIGH-02).
+                val timetableBytes = extractAndVerifyTimetableImageBytes(manifest, unpacked)
+                val holidayPackBytes = extractAndVerifyHolidayPackBytes(manifest, unpacked)
+                val durableAuxDir = stageDurableAuxiliaryPayload(
+                    targetGenerationId = targetGenerationId,
+                    auxiliaryBytes = unpacked.getValue(ENTRY_AUXILIARY),
+                    timetableImageFileName = manifest.optString("timetableImageFileName").takeIf { it.isNotBlank() },
+                    timetableBytes = timetableBytes,
+                    holidayPackBytes = holidayPackBytes,
+                    manifestBytes = unpacked.getValue(ENTRY_MANIFEST)
+                )
+
                 if (simulateCrashBeforeDbCommit) {
                     throw SimulatedRestoreCrashException("Simulated crash before Room DB commit")
                 }
@@ -373,8 +459,28 @@ class BackupArchiveManager(
                     targetGenerationId = targetGenerationId
                 )
 
-                // 4. Restore auxiliary stores
-                restoreAuxiliaryStores(auxiliary)
+                // 3b. Immediately record AUXILIARY_PENDING marker after DB commit so crash recovery replays auxiliary stores
+                writeRecoveryMarker(
+                    PendingRestoreMarker(
+                        previousGenerationId = previousGenerationId,
+                        targetGenerationId = targetGenerationId,
+                        stage = RestoreMarkerStage.AUXILIARY_PENDING,
+                        createdAtUtcMillis = nowUtcMillisProvider()
+                    )
+                )
+
+                if (simulateCrashAfterDbCommitBeforeAuxiliary) {
+                    throw SimulatedRestoreCrashException("Simulated crash after Room DB commit before auxiliary restore")
+                }
+
+                // 4. Restore auxiliary stores (DataStores, overlays, research, audit, timetable image, holiday pack)
+                //    and immediately synchronize SchoolClock with the restored system_metadata.schoolTimeZoneId.
+                restoreAuxiliaryStores(
+                    auxiliary = auxiliary,
+                    timetableImageBytes = timetableBytes,
+                    holidayPackBytes = holidayPackBytes
+                )
+                metadataRepository.restorePersistedSchoolTimeZone()
 
                 // 5. Mark POST_DB_COMMIT before deleting old generation
                 writeRecoveryMarker(
@@ -396,8 +502,12 @@ class BackupArchiveManager(
                     previousGenerationId = previousGenerationId,
                     committedGenerationId = targetGenerationId
                 )
+                check(previousGenerationId == null || previousGenerationId == targetGenerationId || cleanedPrevious) {
+                    "حذف نسل قبلی کامل نشد؛ نشانگر بازیابی حفظ شد."
+                }
                 stagingDir.deleteRecursively()
                 deleteRecoveryMarker()
+                durableAuxDir.deleteRecursively()
 
                 BackupRestoreResult(
                     restoredGenerationId = targetGenerationId,
@@ -410,11 +520,14 @@ class BackupArchiveManager(
                 throw e
             } catch (e: Throwable) {
                 // Roll back uncommitted target generation if DB did NOT switch to it
-                val committedGen = runCatching { metadataRepository.getMetadata()?.activeAttachmentGenerationId }.getOrNull()
-                if (committedGen != targetGenerationId) {
-                    runCatching { targetGenDir.deleteRecursively() }
-                    runCatching { stagingDir.deleteRecursively() }
-                    runCatching { deleteRecoveryMarker() }
+                val committedGen = metadataRepository.getMetadata()?.activeAttachmentGenerationId
+                if (committedGen == previousGenerationId) {
+                    val targetDeleted = !targetGenDir.exists() || targetGenDir.deleteRecursively()
+                    if (targetDeleted) {
+                        stagingDir.deleteRecursively()
+                        durableAuxiliaryStagingDir(targetGenerationId).deleteRecursively()
+                        deleteRecoveryMarker()
+                    }
                 }
                 throw e
             }
@@ -433,34 +546,39 @@ class BackupArchiveManager(
             )
             val liveGenId = metadataRepository.getMetadata()?.activeAttachmentGenerationId
             val stagingDir = File(File(cacheRootDir, RESTORE_STAGING_DIR), marker.targetGenerationId)
-            stagingDir.deleteRecursively()
-
+            val durableAuxDir = durableAuxiliaryStagingDir(marker.targetGenerationId)
             if (liveGenId == marker.targetGenerationId) {
-                // DB commit succeeded before crash -> verify live generation before removing previous generation
-                val liveDir = attachmentStorageManager.resolveGenerationDir(liveGenId)
-                val liveHealthy = liveDir.exists() && liveDir.isDirectory
-                val cleanedOld = if (liveHealthy) {
-                    cleanupOldGenerationIfSafe(
-                        previousGenerationId = marker.previousGenerationId,
-                        committedGenerationId = liveGenId
-                    )
+                // Any missing/corrupt payload or store failure must leave the marker and old generation intact.
+                val payload = readDurableRecoveryPayload(durableAuxDir)
+                verifyCommittedGenerationHealth(liveGenId, payload.attachmentChecksums)
+                if (marker.stage != RestoreMarkerStage.POST_DB_COMMIT) {
+                    restoreAuxiliaryStores(payload.auxiliary, payload.timetableBytes, payload.holidayBytes)
+                    metadataRepository.restorePersistedSchoolTimeZone()
+                    writeRecoveryMarker(marker.copy(stage = RestoreMarkerStage.POST_DB_COMMIT))
                 } else {
-                    false
+                    metadataRepository.restorePersistedSchoolTimeZone()
                 }
+                verifyCommittedGenerationHealth(liveGenId, payload.attachmentChecksums)
+                val cleanedOld = cleanupOldGenerationIfSafe(marker.previousGenerationId, liveGenId)
+                check(marker.previousGenerationId == null || marker.previousGenerationId == liveGenId || cleanedOld) {
+                    "پاک‌سازی نسل قبلی کامل نشد؛ اطلاعات بازیابی حفظ شد."
+                }
+                stagingDir.deleteRecursively()
                 deleteRecoveryMarker()
+                durableAuxDir.deleteRecursively()
                 RestoreRecoveryReport(
                     hadInterruptedRestore = true,
                     cleanedOldGenerationAfterCommit = cleanedOld,
-                    messageFa = "بازیابی ناتمام پس از ثبت دیتابیس با موفقیت نهایی و پاک‌سازی شد."
+                    messageFa = "بازیابی ناتمام پس از بررسی هش فایل‌ها و ثبت موفق تنظیمات نهایی شد."
                 )
             } else {
-                // Crash happened BEFORE DB commit -> remove uncommitted target generation, preserve live generation
-                val uncommittedDir = File(
-                    File(filesRootDir, AttachmentStorageManager.ATTACHMENTS_ROOT_DIR_NAME),
-                    marker.targetGenerationId
-                )
-                val cleaned = if (uncommittedDir.exists()) uncommittedDir.deleteRecursively() else true
+                check(liveGenId == marker.previousGenerationId) { "نسل فعال با نشانگر بازیابی سازگار نیست؛ هیچ فایلی حذف نشد." }
+                val uncommittedDir = generationDirWithoutCreating(marker.targetGenerationId)
+                val cleaned = !uncommittedDir.exists() || uncommittedDir.deleteRecursively()
+                check(cleaned) { "حذف نسل ثبت‌نشده ممکن نشد؛ نشانگر بازیابی حفظ شد." }
+                stagingDir.deleteRecursively()
                 deleteRecoveryMarker()
+                durableAuxDir.deleteRecursively()
                 RestoreRecoveryReport(
                     hadInterruptedRestore = true,
                     cleanedUncommittedGeneration = cleaned,
@@ -535,7 +653,7 @@ class BackupArchiveManager(
 
         // Insert tables in strict parent-to-child order
         for (table in EXPORT_TABLE_ORDER) {
-            val rows = dbDump.optJSONArray(table) ?: JSONArray()
+            val rows = dbDump.getJSONArray(table)
             val columns = TABLE_COLUMNS.getValue(table)
             val placeholders = columns.joinToString(",") { "?" }
             val colList = columns.joinToString(",")
@@ -557,25 +675,6 @@ class BackupArchiveManager(
                 db.execSQL(insertSql, args)
                 insertedCount++
             }
-            if (table == "system_metadata" && insertedCount == 0) {
-                val now = nowUtcMillisProvider()
-                db.execSQL(
-                    insertSql,
-                    arrayOf<Any?>(
-                        SystemMetadataEntity.SINGLETON_ID,
-                        targetGenerationId,
-                        com.hadafmand.app.core.calendar.SchoolClock.DEFAULT_SCHOOL_TIMEZONE_ID,
-                        null,
-                        null,
-                        com.hadafmand.app.core.calendar.JalaliCalendarEngine.DEFAULT_TABLE_VERSION,
-                        null,
-                        SystemMetadataEntity.CURRENT_SCHEMA_INTEGRITY_VERSION,
-                        now,
-                        now
-                    )
-                )
-                insertedCount = 1
-            }
             counts[table] = insertedCount
         }
 
@@ -589,7 +688,11 @@ class BackupArchiveManager(
         counts
     }
 
-    private suspend fun restoreAuxiliaryStores(auxiliary: JSONObject) {
+    private suspend fun restoreAuxiliaryStores(
+        auxiliary: JSONObject,
+        timetableImageBytes: ByteArray? = null,
+        holidayPackBytes: ByteArray? = null
+    ) {
         val themeStr = auxiliary.optString("themeMode", AppThemeMode.SYSTEM.storageValue)
         themePreferencesRepository.setThemeMode(AppThemeMode.fromStorageValue(themeStr))
 
@@ -597,15 +700,13 @@ class BackupArchiveManager(
             val schoolName = sp.optString("schoolName").takeIf { sp.has("schoolName") && !sp.isNull("schoolName") && it.isNotBlank() }
             val startMin = sp.optInt("preferredStudyStartMinuteOfDay", StudyPreferences.DEFAULT_STUDY_START_MINUTE_OF_DAY)
             val endMin = sp.optInt("preferredStudyEndMinuteOfDay", StudyPreferences.DEFAULT_STUDY_END_MINUTE_OF_DAY)
-            runCatching {
-                studyPreferencesRepository.saveStudyPreferences(
-                    StudyPreferences(
-                        schoolName = schoolName,
-                        preferredStudyStartMinuteOfDay = startMin,
-                        preferredStudyEndMinuteOfDay = endMin
-                    )
+            studyPreferencesRepository.saveStudyPreferences(
+                StudyPreferences(
+                    schoolName = schoolName,
+                    preferredStudyStartMinuteOfDay = startMin,
+                    preferredStudyEndMinuteOfDay = endMin
                 )
-            }
+            )
         }
 
         val overlaysArr = auxiliary.optJSONArray("calendarOverlays")
@@ -670,15 +771,197 @@ class BackupArchiveManager(
             }
         }
         researchStore.replaceAll(projects)
+
+        // Restore MonthlyCalendarCheckManager DataStore settings if present
+        val monthlyObj = auxiliary.optJSONObject("monthlyCalendarCheck")
+        if (monthlyObj != null && monthlyCalendarCheckManager != null) {
+            val restoredSettings = MonthlyCalendarCheckSettings(
+                isEnabled = monthlyObj.optBoolean("isEnabled", false),
+                lastCheckedAtUtcMillis = if (monthlyObj.has("lastCheckedAtUtcMillis") && !monthlyObj.isNull("lastCheckedAtUtcMillis")) {
+                    monthlyObj.optLong("lastCheckedAtUtcMillis")
+                } else {
+                    null
+                },
+                lastCheckSummary = monthlyObj.optString("lastCheckSummary").takeIf {
+                    monthlyObj.has("lastCheckSummary") && !monthlyObj.isNull("lastCheckSummary") && it.isNotBlank()
+                }
+            )
+            monthlyCalendarCheckManager.restoreSettingsForBackup(restoredSettings)
+        }
+
+        // Restore TimetableImageStore asset & metadata
+        val ttStore = timetableImageStore
+        if (ttStore != null) {
+            val ttMeta = auxiliary.optJSONObject("timetableImage")
+            if (timetableImageBytes != null && ttMeta != null) {
+                val mimeType = ttMeta.optString("mimeType", "image/jpeg").ifBlank { "image/jpeg" }
+                val source = TimetableImageSource.fromBytes(
+                    bytes = timetableImageBytes,
+                    declaredMimeType = mimeType
+                )
+                when (val result = ttStore.saveTimetableImage(source)) {
+                    is TimetableImageSaveResult.Success -> Unit
+                    is TimetableImageSaveResult.Failure -> throw IOException(result.message, result.cause)
+                }
+            } else if (!auxiliary.has("timetableImage")) {
+                when (val result = ttStore.removeTimetableImage()) {
+                    is TimetableImageRemoveResult.Failure -> throw IOException(result.message, result.cause)
+                    else -> Unit
+                }
+            }
+        }
+
+        // Restore official_holidays_active.json atomically and reload OfficialHolidayPackManager
+        val holidaysDir = File(filesRootDir, OfficialHolidayPackManager.DEFAULT_STORAGE_SUBDIR)
+        val activeHolidayFile = File(holidaysDir, OfficialHolidayPackManager.DEFAULT_ACTIVE_FILE_NAME)
+        if (holidayPackBytes != null) {
+            if (!holidaysDir.exists()) holidaysDir.mkdirs()
+            val tmpFile = File(holidaysDir, "${OfficialHolidayPackManager.DEFAULT_ACTIVE_FILE_NAME}.restore.tmp")
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(holidayPackBytes)
+                fos.flush()
+                fos.fd.sync()
+            }
+            if (!tmpFile.renameTo(activeHolidayFile)) {
+                FileOutputStream(activeHolidayFile).use { fos ->
+                    fos.write(holidayPackBytes)
+                    fos.flush()
+                    fos.fd.sync()
+                }
+                tmpFile.delete()
+            }
+            officialHolidayPackManager?.loadActivePack()
+        } else if (auxiliary.has("hasOfficialHolidayPack") && !auxiliary.optBoolean("hasOfficialHolidayPack", false)) {
+            if (activeHolidayFile.exists()) {
+                activeHolidayFile.delete()
+            }
+            officialHolidayPackManager?.loadActivePack()
+        }
+    }
+
+    private fun extractAndVerifyTimetableImageBytes(
+        manifest: JSONObject,
+        unpacked: Map<String, ByteArray>
+    ): ByteArray? {
+        val fileName = manifest.optString("timetableImageFileName", "")
+        if (fileName.isBlank()) return null
+        if (!TimetableImageStore.isValidTimetableFileName(fileName)) {
+            throw SecurityException("نام فایل تصویر برنامه هفتگی در آرشیو نامعتبر است: '$fileName'")
+        }
+        val expectedSha = strictString(manifest, "timetableImageSha256").lowercase()
+        require(SHA256_REGEX.matches(expectedSha)) { "هش تصویر برنامه نامعتبر است." }
+        val bytes = unpacked["$ENTRY_TIMETABLE_PREFIX$fileName"]
+            ?: throw IOException("فایل تصویر برنامه هفتگی '$fileName' در آرشیو یافت نشد.")
+        if (!sha256Hex(bytes).equals(expectedSha, ignoreCase = true)) {
+            throw IOException("عدم تطابق SHA-256 تصویر برنامه هفتگی در آرشیو پشتیبان.")
+        }
+        return bytes
+    }
+
+    private fun extractAndVerifyHolidayPackBytes(
+        manifest: JSONObject,
+        unpacked: Map<String, ByteArray>
+    ): ByteArray? {
+        val bytes = unpacked[ENTRY_OFFICIAL_HOLIDAY_PACK]
+        if (bytes == null) {
+            require(!manifest.has("officialHolidayPackSha256")) { "فایل بسته تعطیلات اعلام‌شده در پشتیبان وجود ندارد." }
+            return null
+        }
+        val expectedSha = strictString(manifest, "officialHolidayPackSha256").lowercase()
+        require(SHA256_REGEX.matches(expectedSha)) { "هش بسته تعطیلات نامعتبر است." }
+        if (!sha256Hex(bytes).equals(expectedSha, ignoreCase = true)) {
+            throw IOException("عدم تطابق SHA-256 بسته تعطیلات رسمی در آرشیو پشتیبان.")
+        }
+        return bytes
+    }
+
+    private fun durableAuxiliaryStagingDir(targetGenerationId: String): File {
+        val root = File(filesRootDir, RESTORE_RECOVERY_DIR)
+        return File(root, "staged_aux_$targetGenerationId")
+    }
+
+    private fun stageDurableAuxiliaryPayload(
+        targetGenerationId: String,
+        auxiliaryBytes: ByteArray,
+        timetableImageFileName: String?,
+        timetableBytes: ByteArray?,
+        holidayPackBytes: ByteArray?,
+        manifestBytes: ByteArray
+    ): File {
+        val dir = durableAuxiliaryStagingDir(targetGenerationId)
+        check(!dir.exists()) { "مسیر بازیابی از قبل وجود دارد." }
+        check(dir.mkdirs()) { "ایجاد مسیر پایدار بازیابی ممکن نشد." }
+        val files = linkedMapOf(ENTRY_AUXILIARY to auxiliaryBytes, ENTRY_MANIFEST to manifestBytes)
+        if (timetableBytes != null && !timetableImageFileName.isNullOrBlank()) files["timetable_image.bin"] = timetableBytes
+        if (holidayPackBytes != null) files[OfficialHolidayPackManager.DEFAULT_ACTIVE_FILE_NAME] = holidayPackBytes
+        val hashes = JSONObject()
+        files.forEach { (name, bytes) ->
+            writeBytesDurable(File(dir, name), bytes)
+            hashes.put(name, sha256Hex(bytes))
+        }
+        writeBytesDurable(File(dir, RECOVERY_INTEGRITY_FILE), hashes.toString().toByteArray(StandardCharsets.UTF_8))
+        return dir
+    }
+
+    private data class RecoveryPayload(
+        val auxiliary: JSONObject,
+        val timetableBytes: ByteArray?,
+        val holidayBytes: ByteArray?,
+        val attachmentChecksums: Map<String, String>
+    )
+
+    private fun readDurableRecoveryPayload(dir: File): RecoveryPayload {
+        require(dir.isDirectory) { "فایل‌های پایدار بازیابی در دسترس نیستند؛ نسل قبلی حفظ شد." }
+        val hashes = JSONObject(String(readArchiveFileBounded(File(dir, RECOVERY_INTEGRITY_FILE)), StandardCharsets.UTF_8))
+        val allowed = setOf(ENTRY_AUXILIARY, ENTRY_MANIFEST, "timetable_image.bin", OfficialHolidayPackManager.DEFAULT_ACTIVE_FILE_NAME)
+        val names = hashes.keys().asSequence().toSet()
+        require(names.all { it in allowed } && ENTRY_AUXILIARY in names && ENTRY_MANIFEST in names)
+        val bytes = names.associateWith { name ->
+            val content = readArchiveFileBounded(File(dir, name))
+            val hash = strictString(hashes, name)
+            require(SHA256_REGEX.matches(hash) && sha256Hex(content).equals(hash, true)) { "فایل پایدار بازیابی آسیب دیده است؛ نسل قبلی حفظ شد." }
+            content
+        }
+        val manifest = JSONObject(String(bytes.getValue(ENTRY_MANIFEST), StandardCharsets.UTF_8))
+        validateManifestCompatibility(manifest)
+        val auxiliary = JSONObject(String(bytes.getValue(ENTRY_AUXILIARY), StandardCharsets.UTF_8))
+        val timetable = bytes["timetable_image.bin"]
+        val holiday = bytes[OfficialHolidayPackManager.DEFAULT_ACTIVE_FILE_NAME]
+        val recoveryEntries = mutableMapOf<String, ByteArray>()
+        if (timetable != null) recoveryEntries["$ENTRY_TIMETABLE_PREFIX${strictString(manifest, "timetableImageFileName")}"] = timetable
+        if (holiday != null) recoveryEntries[ENTRY_OFFICIAL_HOLIDAY_PACK] = holiday
+        extractAndVerifyTimetableImageBytes(manifest, recoveryEntries)
+        extractAndVerifyHolidayPackBytes(manifest, recoveryEntries)
+        if (holiday != null) {
+            require(HolidayPackParser.parseAndValidate(holiday, HolidayPackSource.IMPORTED_STORAGE).leapYearOverrides.isEmpty())
+        }
+        validateAuxiliaryPayload(auxiliary, manifest, JalaliCalendarEngine(), timetable, holiday)
+        val checksums = requireObject(manifest, "attachmentChecksums")
+        val expected = checksums.keys().asSequence().associateWith { name ->
+            AttachmentEntity.validateRelativeFilePathFormat("${AttachmentEntity.REQUIRED_RELATIVE_PREFIX}$name")
+            strictString(checksums, name).also { require(SHA256_REGEX.matches(it)) }
+        }
+        return RecoveryPayload(auxiliary, timetable, holiday, expected)
+    }
+
+    private fun writeBytesDurable(target: File, bytes: ByteArray) {
+        FileOutputStream(target).use { fos ->
+            fos.write(bytes)
+            fos.flush()
+            fos.fd.sync()
+        }
     }
 
     private fun verifyCommittedGenerationHealth(
         targetGenerationId: String,
         expectedFiles: Map<String, String>
     ) {
-        val dir = attachmentStorageManager.resolveGenerationDir(targetGenerationId)
+        val dir = generationDirWithoutCreating(targetGenerationId)
+        require(dir.isDirectory) { "نسل ثبت‌شدهٔ پیوست‌ها وجود ندارد؛ نسل قبلی حفظ شد." }
         for ((fileName, expectedSha) in expectedFiles) {
-            val file = File(dir, fileName)
+            AttachmentEntity.validateRelativeFilePathFormat("${AttachmentEntity.REQUIRED_RELATIVE_PREFIX}$fileName", targetGenerationId)
+            val file = File(dir, fileName).canonicalFile
+            require(file.parentFile == dir) { "مسیر پیوست از نسل فعال خارج شده است." }
             if (!file.exists() || !file.isFile) {
                 throw IOException("فایل پیوست '$fileName' پس از ثبت دیتابیس در نسل فعال وجود ندارد.")
             }
@@ -695,24 +978,282 @@ class BackupArchiveManager(
         if (previousGenerationId.isNullOrBlank() || previousGenerationId == committedGenerationId) {
             return false
         }
-        val oldDir = File(
-            File(filesRootDir, AttachmentStorageManager.ATTACHMENTS_ROOT_DIR_NAME),
-            previousGenerationId
-        )
+        val oldDir = generationDirWithoutCreating(previousGenerationId)
         return if (oldDir.exists() && oldDir.isDirectory) {
             oldDir.deleteRecursively()
         } else {
-            true
+            !oldDir.exists()
+        }
+    }
+
+    private fun generationDirWithoutCreating(generationId: String): File {
+        validateGenerationId(generationId)
+        val root = File(filesRootDir, AttachmentStorageManager.ATTACHMENTS_ROOT_DIR_NAME).canonicalFile
+        val dir = File(root, generationId).canonicalFile
+        require(dir.parentFile == root) { "مسیر نسل پیوست نامعتبر است." }
+        return dir
+    }
+
+    private data class ValidatedArchive(
+        val manifest: JSONObject,
+        val database: JSONObject,
+        val auxiliary: JSONObject,
+        val rowCounts: Map<String, Int>
+    )
+
+    /** No live writes: inspection, export and restore must accept exactly the same payload. */
+    private fun preflightArchive(entries: Map<String, ByteArray>): ValidatedArchive {
+        validateArchiveBudget(entries.mapValues { it.value.size.toLong() })
+        val manifest = JSONObject(String(entries.getValue(ENTRY_MANIFEST), StandardCharsets.UTF_8))
+        validateManifestCompatibility(manifest)
+        val dump = JSONObject(String(entries.getValue(ENTRY_DATABASE), StandardCharsets.UTF_8))
+        val auxiliary = JSONObject(String(entries.getValue(ENTRY_AUXILIARY), StandardCharsets.UTF_8))
+        require(dump.keys().asSequence().toSet() == EXPORT_TABLE_ORDER.toSet()) { "جداول پشتیبان کامل یا معتبر نیستند." }
+        val countsObject = requireObject(manifest, "tableRowCounts")
+        require(countsObject.keys().asSequence().toSet() == EXPORT_TABLE_ORDER.toSet()) { "فهرست تعداد ردیف‌های پشتیبان نامعتبر است." }
+        val holidayBytes = extractAndVerifyHolidayPackBytes(manifest, entries)
+        val calendar = if (holidayBytes != null) {
+            val pack = HolidayPackParser.parseAndValidate(holidayBytes, HolidayPackSource.IMPORTED_STORAGE).also {
+                require(it.leapYearOverrides.isEmpty()) { "پشتیبان وارداتی اجازهٔ تغییر سال‌های کبیسه را ندارد." }
+            }
+            JalaliCalendarEngine(initialOverrides = pack.leapYearOverrides)
+        } else JalaliCalendarEngine()
+        val tables = EXPORT_TABLE_ORDER.associateWith { table ->
+            val array = requireArray(dump, table)
+            require(strictLong(countsObject, table) == array.length().toLong()) { "تعداد ردیف‌های جدول $table با manifest مطابقت ندارد." }
+            (0 until array.length()).map { index ->
+                val row = array.optJSONObject(index) ?: throw IllegalArgumentException("ردیف $table/$index باید شیء باشد.")
+                require(row.keys().asSequence().toSet() == TABLE_COLUMNS.getValue(table).toSet()) { "ستون‌های ردیف $table/$index کامل یا معتبر نیستند." }
+                validateEntityRow(table, BackupRow(row), calendar)
+                row
+            }
+        }
+        require(tables.getValue("system_metadata").size == 1) { "پشتیبان باید دقیقاً یک ردیف system_metadata داشته باشد." }
+        require(tables.getValue("student_profile").size <= 1) { "پروفایل تکراری در پشتیبان مجاز نیست." }
+        val ids = tables.mapValues { (table, rows) ->
+            val values = rows.map { strictLong(it, "id") }
+            require(values.all { it > 0L } && values.distinct().size == values.size) { "شناسهٔ نامعتبر یا تکراری در $table." }
+            values.toSet()
+        }
+        val references = mapOf(
+            "class_sessions" to mapOf("subjectId" to "subjects"),
+            "assignments" to mapOf("subjectId" to "subjects"),
+            "exams" to mapOf("subjectId" to "subjects"),
+            "plan_items" to mapOf("studyPlanId" to "study_plans", "subjectId" to "subjects", "assignmentId" to "assignments", "examId" to "exams"),
+            "study_sessions" to mapOf("subjectId" to "subjects", "planItemId" to "plan_items", "assignmentId" to "assignments"),
+            "reminders" to mapOf("assignmentId" to "assignments", "examId" to "exams", "planItemId" to "plan_items"),
+            "attachments" to mapOf("assignmentId" to "assignments", "examId" to "exams", "classSessionId" to "class_sessions", "studyPlanId" to "study_plans")
+        )
+        references.forEach { (table, columns) ->
+            tables.getValue(table).forEach { row -> columns.forEach { (column, parent) ->
+                if (!row.isNull(column)) require(strictLong(row, column) in ids.getValue(parent)) { "مرجع $table.$column در پشتیبان وجود ندارد." }
+            } }
+        }
+        fun requireUnique(values: List<Any>) {
+            require(values.distinct().size == values.size) { "قید یکتایی داده‌های پشتیبان نقض شده است." }
+        }
+        requireUnique(tables.getValue("subjects").filter { strictLong(it, "isArchived") == 0L }.map { AcademicRepository.normalizeSubjectTitle(strictString(it, "title")) })
+        requireUnique(tables.getValue("study_plans").map { strictLong(it, "planDateJalali") to strictLong(it, "versionNumber") })
+        requireUnique(tables.getValue("study_plans").filter { strictString(it, "planStatus") == StudyPlanStatus.ACTIVE.name }.map { strictLong(it, "planDateJalali") })
+        requireUnique(tables.getValue("reminders").map { strictString(it, "workRequestName") })
+
+        val checksums = requireObject(manifest, "attachmentChecksums")
+        val payloadNames = entries.keys.filter { it.startsWith(ENTRY_ATTACHMENTS_PREFIX) }.map { it.removePrefix(ENTRY_ATTACHMENTS_PREFIX) }.toSet()
+        require(checksums.keys().asSequence().toSet() == payloadNames) { "فهرست فایل‌ها و هش‌های پیوست مطابقت ندارد." }
+        val attachmentRows = tables.getValue("attachments")
+        val referencedNames = attachmentRows.map { strictString(it, "relativeFilePath").removePrefix(AttachmentEntity.REQUIRED_RELATIVE_PREFIX) }.toSet()
+        require(payloadNames.all { it in referencedNames }) { "پیوست بدون رکورد در پشتیبان مجاز نیست." }
+        val generation = strictString(tables.getValue("system_metadata").single(), "activeAttachmentGenerationId")
+        require(strictString(manifest, "sourceGenerationId") == generation) { "شناسهٔ نسل manifest و دیتابیس مطابقت ندارد." }
+        attachmentRows.forEach { row ->
+            val path = AttachmentEntity.validateRelativeFilePathFormat(strictString(row, "relativeFilePath"), generation)
+            val name = path.removePrefix(AttachmentEntity.REQUIRED_RELATIVE_PREFIX)
+            val bytes = entries["$ENTRY_ATTACHMENTS_PREFIX$name"]
+            if (bytes == null) {
+                require(strictString(row, "lifecycleState") == AttachmentLifecycleState.MISSING_FILE.name) { "پیوست فعال بدون فایل معتبر استرداد نمی‌شود." }
+            } else {
+                val hash = strictString(checksums, name)
+                require(SHA256_REGEX.matches(hash) && sha256Hex(bytes).equals(hash, true)) { "هش پیوست پشتیبان نامعتبر است." }
+                require(strictString(row, "sha256Hex").equals(hash, true) && strictLong(row, "fileSizeBytes") == bytes.size.toLong()) { "اندازه یا هش رکورد پیوست با فایل مطابقت ندارد." }
+            }
+        }
+        val timetableBytes = extractAndVerifyTimetableImageBytes(manifest, entries)
+        val timetableNames = entries.keys.filter { it.startsWith(ENTRY_TIMETABLE_PREFIX) }.toSet()
+        val expectedTimetableNames = if (timetableBytes == null) emptySet() else setOf("$ENTRY_TIMETABLE_PREFIX${strictString(manifest, "timetableImageFileName")}")
+        require(timetableNames == expectedTimetableNames) { "فایل تصویر برنامهٔ هفتگی با manifest مطابقت ندارد." }
+        validateAuxiliaryPayload(auxiliary, manifest, calendar, timetableBytes, holidayBytes)
+        return ValidatedArchive(manifest, dump, auxiliary, tables.mapValues { it.value.size })
+    }
+
+    private class BackupRow(val json: JSONObject) {
+        fun l(key: String): Long = strictLong(json, key)
+        fun i(key: String): Int = l(key).also { require(it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) { "مقدار $key خارج از محدوده است." } }.toInt()
+        fun s(key: String): String = strictString(json, key)
+        fun ns(key: String): String? = if (json.isNull(key)) null else s(key)
+        fun nl(key: String): Long? = if (json.isNull(key)) null else l(key)
+        fun ni(key: String): Int? = if (json.isNull(key)) null else i(key)
+        fun nd(key: String): Double? {
+            if (json.isNull(key)) return null
+            val value = json.get(key)
+            require(value is Number && value.toDouble().isFinite()) { "مقدار عددی $key نامعتبر است." }
+            return value.toDouble()
+        }
+        fun b(key: String): Boolean = l(key).also { require(it == 0L || it == 1L) { "مقدار بولی $key باید صفر یا یک باشد." } } == 1L
+    }
+
+    private fun validateEntityRow(table: String, r: BackupRow, calendar: JalaliCalendarEngine) {
+        fun date(key: String) { r.ni(key)?.let { JalaliDateIntValidator.requireValid(it, calendar) } }
+        when (table) {
+            "system_metadata" -> {
+                SystemMetadataEntity(r.i("id"), r.s("activeAttachmentGenerationId"), r.s("schoolTimeZoneId"), r.ns("activeHolidayPackVersion"), r.ns("activeHolidayPackSha256"), r.s("leapCalendarSourceVersion"), r.ns("leapCalendarSourceSha256"), r.i("schemaIntegrityVersion"), r.l("createdAtUtcMillis"), r.l("updatedAtUtcMillis"))
+                validateGenerationId(r.s("activeAttachmentGenerationId"))
+                SchoolClock.validateTimeZoneId(r.s("schoolTimeZoneId"))
+            }
+            "student_profile" -> {
+                StudentProfileEntity(r.i("id"), r.s("displayName"), r.i("gradeLevel"), r.s("educationStage"), r.s("studyField"), r.i("academicYearJalali"), r.s("schoolTimeZoneId"), r.i("dailyStudyTargetMinutes"), r.l("createdAtUtcMillis"), r.l("updatedAtUtcMillis"))
+                SchoolClock.validateTimeZoneId(r.s("schoolTimeZoneId"))
+            }
+            "subjects" -> SubjectEntity(r.l("id"), r.s("title"), r.s("colorHex"), r.ns("teacherName"), r.i("importanceWeight"), r.i("difficultyLevel"), r.b("isArchived"), r.l("createdAtUtcMillis"), r.l("updatedAtUtcMillis"))
+            "class_sessions" -> {
+                ClassSessionEntity(r.l("id"), r.l("subjectId"), r.i("weekdayIndex"), r.i("startMinuteOfDay"), r.i("endMinuteOfDay"), r.ns("locationOrRoom"), r.b("isRecurringWeekly"), r.ni("specificDateJalali"), r.l("createdAtUtcMillis"))
+                date("specificDateJalali")
+            }
+            "assignments" -> {
+                AssignmentEntity(r.l("id"), r.nl("subjectId"), r.s("subjectNameSnapshot"), r.s("title"), r.ns("description"), r.i("dueDateJalali"), r.ni("dueMinuteOfDay"), AssignmentPriority.valueOf(r.s("priority")), AssignmentStatus.valueOf(r.s("status")), r.ni("estimatedMinutes"), r.ni("actualMinutes"), r.nl("completedAtUtcMillis"), r.l("createdAtUtcMillis"), r.l("updatedAtUtcMillis"))
+                date("dueDateJalali")
+            }
+            "exams" -> {
+                ExamEntity(r.l("id"), r.nl("subjectId"), r.s("subjectNameSnapshot"), r.s("title"), r.ns("syllabusNotes"), r.i("examDateJalali"), r.ni("startMinuteOfDay"), r.ni("durationMinutes"), ExamType.valueOf(r.s("examType")), r.nd("scoreObtained"), r.nd("maxScore"), r.l("createdAtUtcMillis"), r.l("updatedAtUtcMillis"))
+                date("examDateJalali")
+            }
+            "study_plans" -> {
+                StudyPlanEntity(r.l("id"), r.i("planDateJalali"), r.i("versionNumber"), StudyPlanType.valueOf(r.s("planType")), StudyPlanStatus.valueOf(r.s("planStatus")), r.ns("generationReason"), r.i("totalPlannedMinutes"), r.l("createdAtUtcMillis"), r.l("updatedAtUtcMillis"))
+                date("planDateJalali")
+            }
+            "plan_items" -> PlanItemEntity(r.l("id"), r.l("studyPlanId"), r.nl("subjectId"), r.nl("assignmentId"), r.nl("examId"), r.s("titleSnapshot"), r.i("startMinuteOfDay"), r.i("durationMinutes"), r.i("itemOrder"), PlanItemStatus.valueOf(r.s("itemStatus")), r.ns("notes"))
+            "study_sessions" -> {
+                StudySessionEntity(r.l("id"), r.nl("subjectId"), r.nl("planItemId"), r.nl("assignmentId"), r.i("sessionDateJalali"), r.s("subjectNameSnapshot"), r.l("startedAtUtcMillis"), r.l("endedAtUtcMillis"), r.i("focusedMinutes"), r.ni("selfFocusRating"), r.ns("notes"))
+                date("sessionDateJalali")
+            }
+            "reminders" -> {
+                ReminderEntity(r.l("id"), r.nl("assignmentId"), r.nl("examId"), r.nl("planItemId"), r.s("title"), r.i("triggerDateJalali"), r.l("triggerAtUtcMillis"), r.s("workRequestName"), r.b("isEnabled"), r.b("isDelivered"), r.b("pendingWorkCancel"), r.l("createdAtUtcMillis"), r.l("updatedAtUtcMillis"))
+                require(ReminderEntity.countOwners(r.nl("assignmentId"), r.nl("examId"), r.nl("planItemId")) == 1)
+                date("triggerDateJalali")
+            }
+            "attachments" -> {
+                AttachmentEntity(r.l("id"), r.nl("assignmentId"), r.nl("examId"), r.nl("classSessionId"), r.nl("studyPlanId"), r.s("relativeFilePath"), r.s("mimeType"), r.l("fileSizeBytes"), r.s("sha256Hex"), AttachmentLifecycleState.valueOf(r.s("lifecycleState")), r.l("createdAtUtcMillis"), r.l("updatedAtUtcMillis"))
+                require(AttachmentEntity.countOwners(r.nl("assignmentId"), r.nl("examId"), r.nl("classSessionId"), r.nl("studyPlanId")) == 1)
+            }
+        }
+    }
+
+    private fun validateAuxiliaryPayload(auxiliary: JSONObject, manifest: JSONObject, calendar: JalaliCalendarEngine, timetable: ByteArray?, holiday: ByteArray?) {
+        require(AppThemeMode.entries.any { it.storageValue == strictString(auxiliary, "themeMode") }) { "حالت نمایش پشتیبان نامعتبر است." }
+        val sp = BackupRow(requireObject(auxiliary, "studyPreferences"))
+        StudyPreferences(sp.ns("schoolName"), sp.i("preferredStudyStartMinuteOfDay"), sp.i("preferredStudyEndMinuteOfDay"))
+        fun objects(key: String, countKey: String): List<JSONObject> {
+            val a = requireArray(auxiliary, key)
+            require(strictLong(manifest, countKey) == a.length().toLong()) { "تعداد $key با manifest مطابقت ندارد." }
+            val rows = (0 until a.length()).map { a.optJSONObject(it) ?: throw IllegalArgumentException("ساختار $key نامعتبر است.") }
+            val ids = rows.map { strictString(it, "id").also { id -> require(id.isNotBlank()) } }
+            require(ids.distinct().size == ids.size) { "شناسهٔ تکراری در $key." }
+            return rows
+        }
+        objects("calendarOverlays", "overlayCount").forEach { row ->
+            val r = BackupRow(row)
+            JalaliDateIntValidator.requireValid(r.i("jalaliDateInt"), calendar)
+            require(CalendarHolidayLayer.valueOf(r.s("layer")) != CalendarHolidayLayer.NATIONAL_OFFICIAL)
+            require(r.s("title").isNotBlank())
+            r.ns("notes"); r.l("createdAtUtcMillis")
+        }
+        objects("auditEntries", "auditEntryCount").forEach { row ->
+            val r = BackupRow(row)
+            r.s("operationType"); r.s("entityType"); r.nl("entityId"); r.s("summaryFa")
+            r.ns("beforeStateJson"); r.ns("afterStateJson"); r.l("createdAtUtcMillis"); r.nl("undoneAtUtcMillis")
+            AuditActorSource.valueOf(r.s("actorSource")); AuditExecutionStatus.valueOf(r.s("executionStatus"))
+        }
+        objects("researchProjects", "researchProjectCount").forEach { row ->
+            val r = BackupRow(row)
+            r.s("topic"); r.s("researchQuestion"); r.s("scopeDescription"); r.ns("approvalDecisionNote"); r.s("structuredReportMarkdown")
+            ResearchApprovalStatus.valueOf(r.s("approvalStatus"))
+            require(r.l("updatedAtUtcMillis") >= r.l("createdAtUtcMillis"))
+            val sources = requireArray(row, "sources")
+            val sourceIds = (0 until sources.length()).map { index ->
+                val s = BackupRow(sources.getJSONObject(index))
+                s.s("title"); s.s("authorOrPublisher"); s.ns("year"); s.ns("referenceOrUrl"); s.ns("credibilityNote")
+                s.s("id").also { require(it.isNotBlank()) }
+            }
+            require(sourceIds.distinct().size == sourceIds.size)
+            val findings = requireArray(row, "findings")
+            val findingIds = (0 until findings.length()).map { index ->
+                val f = BackupRow(findings.getJSONObject(index))
+                f.s("claim"); f.s("evidenceSummary"); FindingConfidenceLevel.valueOf(f.s("confidenceLevel"))
+                val links = requireArray(f.json, "linkedSourceIds")
+                for (j in 0 until links.length()) require(links.get(j) is String && links.getString(j) in sourceIds)
+                f.s("id").also { require(it.isNotBlank()) }
+            }
+            require(findingIds.distinct().size == findingIds.size)
+            val uncertainties = requireArray(row, "uncertainties")
+            for (i in 0 until uncertainties.length()) require(uncertainties.get(i) is String)
+        }
+        if (auxiliary.has("monthlyCalendarCheck")) {
+            val monthly = requireObject(auxiliary, "monthlyCalendarCheck")
+            require(monthly.get("isEnabled") is Boolean)
+            BackupRow(monthly).nl("lastCheckedAtUtcMillis"); BackupRow(monthly).ns("lastCheckSummary")
+        }
+        require(auxiliary.has("timetableImage") == (timetable != null)) { "متادیتای تصویر برنامه با فایل آن مطابقت ندارد." }
+        if (timetable != null) {
+            val meta = BackupRow(requireObject(auxiliary, "timetableImage"))
+            require(meta.s("fileName") == strictString(manifest, "timetableImageFileName"))
+            require(meta.s("sha256Hex").equals(sha256Hex(timetable), true))
+            validateTimetableBytes(meta.s("fileName"), meta.s("mimeType"), timetable)
+        }
+        if (auxiliary.has("hasOfficialHolidayPack")) {
+            require(auxiliary.get("hasOfficialHolidayPack") is Boolean)
+            require(auxiliary.getBoolean("hasOfficialHolidayPack") == (holiday != null)) { "بسته تعطیلات پشتیبان ناقص است." }
+        }
+    }
+
+    private fun validateTimetableBytes(name: String, mime: String, bytes: ByteArray) {
+        val expected = TimetableImageFormat.fromMimeType(mime) ?: throw IllegalArgumentException("نوع تصویر برنامه نامعتبر است.")
+        val format = when {
+            bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte() -> TimetableImageFormat.JPEG
+            bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 13, 10, 26, 10)) -> TimetableImageFormat.PNG
+            bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" && String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> TimetableImageFormat.WEBP
+            else -> throw IllegalArgumentException("سرآیند تصویر برنامه نامعتبر است.")
+        }
+        require(format == expected && name.endsWith(".${format.fileExtension}"))
+        require(bytes.size.toLong() in 1L..TimetableImageMetadata.MAX_IMAGE_SIZE_BYTES)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth in 1..TimetableImageMetadata.MAX_IMAGE_DIMENSION_PX && bounds.outHeight in 1..TimetableImageMetadata.MAX_IMAGE_DIMENSION_PX) { "تصویر برنامه خراب است یا ابعاد غیرمجاز دارد." }
+    }
+
+    private fun readArchiveFileBounded(file: File): ByteArray {
+        require(file.isFile && file.length() <= MAX_SINGLE_ENTRY_BYTES) { "فایل پشتیبان از سقف امن بیشتر است یا قابل خواندن نیست." }
+        return file.inputStream().use { input ->
+            com.hadafmand.app.core.storage.BoundedStreamReader.readBytesBounded(input, MAX_SINGLE_ENTRY_BYTES, "فایل پشتیبان بیش از سقف امن است.")
+        }
+    }
+
+    internal fun validateArchiveBudget(sizes: Map<String, Long>) {
+        require(sizes.size <= MAX_ZIP_ENTRIES) { "تعداد فایل‌های پشتیبان بیش از سقف امن است." }
+        var total = 0L
+        sizes.forEach { (name, bytes) ->
+            validateZipEntryName(name)
+            require(bytes in 0L..MAX_SINGLE_ENTRY_BYTES && bytes <= MAX_TOTAL_UNCOMPRESSED_BYTES - total) { "حجم پشتیبان بیش از سقف قابل‌بازیابی است." }
+            total += bytes
         }
     }
 
     private fun validateManifestCompatibility(manifest: JSONObject) {
-        val formatVersion = manifest.optInt("formatVersion", -1)
-        if (formatVersion != HdfbakHeader.CURRENT_FORMAT_VERSION.toInt()) {
+        strictLong(manifest, "createdAtUtcMillis")
+        val formatVersion = strictLong(manifest, "formatVersion")
+        if (formatVersion != HdfbakHeader.CURRENT_FORMAT_VERSION.toLong()) {
             throw IllegalArgumentException("نسخه قالب پشتیبان ($formatVersion) پشتیبانی نمی‌شود.")
         }
-        val schemaVersion = manifest.optInt("schemaVersion", -1)
-        if (schemaVersion != HadafmandDatabase.SCHEMA_VERSION) {
+        val schemaVersion = strictLong(manifest, "schemaVersion")
+        if (schemaVersion != HadafmandDatabase.SCHEMA_VERSION.toLong()) {
             throw IllegalArgumentException("نسخه اسکیمای دیتابیس پشتیبان ($schemaVersion) با نسخه فعلی (${HadafmandDatabase.SCHEMA_VERSION}) ناسازگار است.")
         }
     }
@@ -778,6 +1319,16 @@ class BackupArchiveManager(
             )
             return
         }
+        if (name.startsWith(ENTRY_TIMETABLE_PREFIX)) {
+            val fileName = name.removePrefix(ENTRY_TIMETABLE_PREFIX)
+            if (!TimetableImageStore.isValidTimetableFileName(fileName)) {
+                throw SecurityException("نام فایل تصویر برنامه هفتگی در آرشیو نامعتبر است: '$name'")
+            }
+            return
+        }
+        if (name == ENTRY_OFFICIAL_HOLIDAY_PACK) {
+            return
+        }
         throw SecurityException("فایل خارج از فهرست مجاز در آرشیو پشتیبان: '$name'")
     }
 
@@ -790,6 +1341,7 @@ class BackupArchiveManager(
 
     private enum class RestoreMarkerStage {
         PRE_DB_COMMIT,
+        AUXILIARY_PENDING,
         POST_DB_COMMIT
     }
 
@@ -821,36 +1373,29 @@ class BackupArchiveManager(
             fos.fd.sync()
         }
         if (!tmp.renameTo(file)) {
-            FileOutputStream(file).use { fos ->
-                fos.write(payload)
-                fos.flush()
-                fos.fd.sync()
-            }
-            tmp.delete()
+            throw IOException("ثبت اتمیک نشانگر بازیابی ناموفق بود؛ نشانگر قبلی حفظ شد.")
         }
     }
 
     private fun readRecoveryMarker(): PendingRestoreMarker? {
         val file = recoveryMarkerFile()
         if (!file.exists() || !file.isFile) return null
-        return try {
-            val obj = JSONObject(file.readText(StandardCharsets.UTF_8))
-            PendingRestoreMarker(
-                previousGenerationId = obj.optString("previousGenerationId").takeIf { obj.has("previousGenerationId") && !obj.isNull("previousGenerationId") && it.isNotBlank() },
-                targetGenerationId = obj.getString("targetGenerationId"),
-                stage = RestoreMarkerStage.valueOf(obj.getString("stage")),
-                createdAtUtcMillis = obj.optLong("createdAtUtcMillis", 0L)
-            )
-        } catch (_: Throwable) {
-            null
-        }
+        val obj = JSONObject(String(readArchiveFileBounded(file), StandardCharsets.UTF_8))
+        val previousId = if (obj.isNull("previousGenerationId")) null else strictString(obj, "previousGenerationId")
+        previousId?.let(::validateGenerationId)
+        val targetId = strictString(obj, "targetGenerationId").also(::validateGenerationId)
+        require(previousId != targetId) { "نشانگر بازیابی نسل یکسان و نامعتبر دارد." }
+        return PendingRestoreMarker(
+            previousGenerationId = previousId,
+            targetGenerationId = targetId,
+            stage = RestoreMarkerStage.valueOf(strictString(obj, "stage")),
+            createdAtUtcMillis = strictLong(obj, "createdAtUtcMillis")
+        )
     }
 
     private fun deleteRecoveryMarker() {
         val file = recoveryMarkerFile()
-        if (file.exists()) {
-            file.delete()
-        }
+        check(!file.exists() || file.delete()) { "حذف نشانگر بازیابی کامل نشد؛ اطلاعات بازیابی حفظ شد." }
     }
 
     private fun sha256Hex(bytes: ByteArray): String =
@@ -872,10 +1417,37 @@ class BackupArchiveManager(
     class SimulatedRestoreCrashException(message: String) : RuntimeException(message)
 
     companion object {
+        private val SHA256_REGEX = Regex("^[a-fA-F0-9]{64}$")
+        private const val RECOVERY_INTEGRITY_FILE = "recovery_integrity_v1.json"
+
+        private fun strictLong(obj: JSONObject, key: String): Long {
+            val value = obj.get(key)
+            require(value is Int || value is Long) { "فیلد $key باید عدد صحیح باشد." }
+            return (value as Number).toLong()
+        }
+
+        private fun strictString(obj: JSONObject, key: String): String {
+            val value = obj.get(key)
+            require(value is String) { "فیلد $key باید متن باشد." }
+            return value
+        }
+
+        private fun requireObject(obj: JSONObject, key: String): JSONObject =
+            obj.optJSONObject(key) ?: throw IllegalArgumentException("فیلد $key باید شیء باشد.")
+
+        private fun requireArray(obj: JSONObject, key: String): JSONArray =
+            obj.optJSONArray(key) ?: throw IllegalArgumentException("فیلد $key باید آرایه باشد.")
+
+        private fun validateGenerationId(value: String) {
+            require(value.isNotBlank() && value != "." && !value.contains("..") && !value.contains('/') && !value.contains('\\') && !value.contains('\u0000')) { "شناسهٔ نسل نامعتبر است." }
+        }
+
         const val ENTRY_MANIFEST: String = "manifest.json"
         const val ENTRY_DATABASE: String = "database_v1.json"
         const val ENTRY_AUXILIARY: String = "auxiliary.json"
         const val ENTRY_ATTACHMENTS_PREFIX: String = "attachments/"
+        const val ENTRY_TIMETABLE_PREFIX: String = "timetable/"
+        const val ENTRY_OFFICIAL_HOLIDAY_PACK: String = "holidays/active_official_holidays.json"
 
         const val RESTORE_STAGING_DIR: String = "restore_staging"
         const val RESTORE_RECOVERY_DIR: String = "restore_recovery"

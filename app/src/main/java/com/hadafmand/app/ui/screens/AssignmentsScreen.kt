@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -89,6 +90,7 @@ data class AssignmentsCallbacks(
     val onSearchQueryChanged: (String) -> Unit,
     val onSaveAssignment: (Long?, Long?, String?, String, String?, String, AssignmentPriority, Int?) -> Unit,
     val onToggleAssignmentCompleted: (AssignmentViewItem) -> Unit,
+    val onUpdateAssignmentActualMinutes: (Long, AssignmentStatus, Int?) -> Unit = { _, _, _ -> },
     val onDeleteAssignment: (Long) -> Unit,
     val onSaveExam: (Long?, Long?, String?, String, String?, String, ExamType, Int?) -> Unit,
     val onRecordExamScore: (Long, Double, Double) -> Unit,
@@ -117,6 +119,7 @@ fun AssignmentsScreen(
     var showCreateExam by remember { mutableStateOf(false) }
     var editingExam by remember { mutableStateOf<ExamViewItem?>(null) }
     var scoringExam by remember { mutableStateOf<ExamViewItem?>(null) }
+    var actualMinutesAssignment by remember { mutableStateOf<AssignmentViewItem?>(null) }
     var reminderTarget by remember { mutableStateOf<ReminderTargetState?>(null) }
     var attachTarget by remember { mutableStateOf<Pair<Long?, Long?>?>(null) }
 
@@ -336,6 +339,7 @@ fun AssignmentsScreen(
                         AssignmentCard(
                             item = item,
                             onToggleComplete = { callbacks.onToggleAssignmentCompleted(item) },
+                            onRecordActualMinutes = { actualMinutesAssignment = item },
                             onEdit = { editingAssignment = item },
                             onDelete = { callbacks.onDeleteAssignment(item.entity.id) },
                             onAttach = {
@@ -431,6 +435,59 @@ fun AssignmentsScreen(
                 onSave = callbacks.onSaveExam
             )
         }
+        val assignmentForMinutes = actualMinutesAssignment
+        if (assignmentForMinutes != null) {
+            val assignment = assignmentForMinutes
+            var minutesInput by remember(assignment.entity.id) {
+                mutableStateOf<String>(assignment.entity.actualMinutes?.toString() ?: "")
+            }
+            var selectedStatus by remember(assignment.entity.id) {
+                mutableStateOf<AssignmentStatus>(assignment.entity.status)
+            }
+            AlertDialog(
+                onDismissRequest = { actualMinutesAssignment = null },
+                title = { Text("ثبت زمان واقعی مطالعه و وضعیت") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(assignment.entity.title, style = MaterialTheme.typography.titleSmall)
+                        OutlinedTextField(
+                            value = minutesInput,
+                            onValueChange = { raw -> minutesInput = raw.filter { it.isDigit() }.take(4) },
+                            label = { Text("زمان واقعی مطالعه (دقیقه)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                AssignmentStatus.PENDING to "در انتظار",
+                                AssignmentStatus.IN_PROGRESS to "در حال انجام",
+                                AssignmentStatus.COMPLETED to "انجام‌شده"
+                            ).forEach { (st, label) ->
+                                FilterChip(
+                                    selected = selectedStatus == st,
+                                    onClick = { selectedStatus = st },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        val parsedMinutes = minutesInput.toIntOrNull()?.takeIf { it > 0 }
+                        callbacks.onUpdateAssignmentActualMinutes(
+                            assignment.entity.id,
+                            selectedStatus,
+                            parsedMinutes
+                        )
+                        actualMinutesAssignment = null
+                    }) { Text("ثبت") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { actualMinutesAssignment = null }) { Text("انصراف") }
+                }
+            )
+        }
         scoringExam?.let { exam ->
             ExamScoreDialog(
                 exam = exam,
@@ -468,6 +525,7 @@ private data class ReminderTargetState(
 private fun AssignmentCard(
     item: AssignmentViewItem,
     onToggleComplete: () -> Unit,
+    onRecordActualMinutes: () -> Unit = {},
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onAttach: () -> Unit,
@@ -563,6 +621,7 @@ private fun AssignmentCard(
             ) {
                 IconButton(onClick = onAttach) { Icon(Icons.Filled.AttachFile, contentDescription = "افزودن پیوست") }
                 IconButton(onClick = onScheduleReminder) { Icon(Icons.Filled.NotificationsActive, contentDescription = "یادآور") }
+                TextButton(onClick = onRecordActualMinutes) { Text(if (item.entity.actualMinutes != null) "${item.entity.actualMinutes} دق" else "زمان واقعی") }
                 IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, contentDescription = "ویرایش") }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "حذف") }
             }

@@ -14,6 +14,7 @@ import com.hadafmand.app.core.localai.model.ModelInstallResult
 import com.hadafmand.app.core.localai.model.ModelInstallSource
 import com.hadafmand.app.core.localai.model.ModelInstaller
 import com.hadafmand.app.core.localai.model.ModelManager
+import com.hadafmand.app.core.localai.model.ModelSelectionMode
 import com.hadafmand.app.core.localai.model.ModelSelector
 import com.hadafmand.app.core.localai.model.ModelSpec
 import com.hadafmand.app.core.localai.model.ModelStorageManager
@@ -38,7 +39,9 @@ import com.hadafmand.app.core.localai.security.LocalAiCryptoProvider
 import com.hadafmand.app.core.localai.storage.ConversationMemoryStore
 import com.hadafmand.app.core.localai.storage.ConversationRepository
 import com.hadafmand.app.core.localai.storage.LocalAiAttachmentVault
+import com.hadafmand.app.core.localai.vision.PreparedVisionImage
 import com.hadafmand.app.domain.localai.LocalAIOrchestrator
+import com.hadafmand.app.domain.localai.PendingAttachmentDraft
 import com.hadafmand.app.domain.localai.PromptContextBuilder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +58,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -111,7 +115,10 @@ class Phase3DownloadAndRuntimeRegressionTest {
     private class RecordingRuntimeBackend : LocalInferenceBackend {
         val initConfigs = CopyOnWriteArrayList<RuntimeInitConfig>()
         val sessionConfigs = CopyOnWriteArrayList<SessionCreateConfig>()
+        val prompts = CopyOnWriteArrayList<InferencePrompt>()
         val events = CopyOnWriteArrayList<String>()
+        @Volatile var maxConcurrentEngines = 0
+            private set
 
         @Volatile private var engineUp = false
         @Volatile private var sessionUp = false
@@ -122,9 +129,12 @@ class Phase3DownloadAndRuntimeRegressionTest {
         override val isVisionBackendReady: Boolean get() = visionUp
 
         override fun initializeEngine(config: RuntimeInitConfig): RuntimeInitResult {
+            check(!engineUp) { "A second model engine was initialized before the first was closed." }
             initConfigs += config
+            events += "MODEL_INIT:${config.modelId}"
             events += "INIT:${config.acceleratorPreference.name}:${config.maxNumTokens}"
             engineUp = true
+            maxConcurrentEngines = maxOf(maxConcurrentEngines, 1)
             visionUp = config.supportsVision
             val actualTextAcc = when (config.acceleratorPreference) {
                 AcceleratorPreference.GPU_PREFERRED -> ActiveAccelerator.GPU
@@ -145,6 +155,7 @@ class Phase3DownloadAndRuntimeRegressionTest {
         }
 
         override fun streamResponse(prompt: InferencePrompt): Flow<String> = flow {
+            prompts += prompt
             emit("پاسخ تستی")
         }
 
@@ -198,6 +209,26 @@ class Phase3DownloadAndRuntimeRegressionTest {
         return DeviceCapabilityProfiler(DeviceTelemetryProvider { hw })
     }
 
+    private fun limitedRamProfiler(): DeviceCapabilityProfiler {
+        val hw = DeviceHardwareSnapshot(
+            totalRamBytes = 4L * 1024 * 1024 * 1024,
+            availableRamBytes = 2L * 1024 * 1024 * 1024,
+            lowMemoryThresholdBytes = 512L * 1024 * 1024,
+            isSystemLowMemory = false,
+            memoryPressure = MemoryPressureLevel.LOW,
+            supportedAbis = listOf("arm64-v8a"),
+            isArm64 = true,
+            cpuCoreCount = 8,
+            socModel = "TestSoC",
+            freeInternalStorageBytes = 10L * 1024 * 1024 * 1024,
+            totalInternalStorageBytes = 64L * 1024 * 1024 * 1024,
+            androidSdkInt = 34,
+            thermalStatus = DeviceThermalLevel.NONE,
+            hasGpuAccelerationCandidate = true
+        )
+        return DeviceCapabilityProfiler(DeviceTelemetryProvider { hw })
+    }
+
     private fun makeFakeModelBytes(size: Int = 8192, fillByte: Byte = 0x22): ByteArray {
         val bytes = ByteArray(size) { fillByte }
         System.arraycopy("LITERTLM".toByteArray(Charsets.US_ASCII), 0, bytes, 0, 8)
@@ -233,11 +264,251 @@ class Phase3DownloadAndRuntimeRegressionTest {
         artifactPinStatus = ArtifactPinStatus.VERIFIED_PINNED
     )
 
+    private fun makeVisionSpec(
+        id: String,
+        bytes: ByteArray,
+        minAvailableRamBytes: Long = 1L * 1024 * 1024 * 1024
+    ): ModelSpec = makeSpec(id, bytes).copy(
+        supportedTasks = setOf(ModelTask.TEXT_CHAT, ModelTask.VISION_IMAGE_ANALYSIS),
+        supportsVision = true,
+        minAvailableRamBytes = minAvailableRamBytes,
+        verifiedInputFormats = setOf("text/plain", "image/jpeg", "image/png", "image/webp"),
+        maxImagesPerSession = 1
+    )
+
     private fun makePrefsRepo(folder: File): LocalAiPreferencesRepository {
         val ds = PreferenceDataStoreFactory.create(scope = appScope) {
             File(folder, "prefs_${UUID.randomUUID()}.preferences_pb")
         }
         return LocalAiPreferencesRepository(ds)
+    }
+
+    @Test
+    fun manualActivationEnforcesStarterRamFloorForCustomSafModels() = runBlocking {
+        val root = tempFolder.newFolder("manual_custom_ram")
+        val storage = ModelStorageManager(root, cryptoProvider)
+        val installer = ModelInstaller(storage, ModelValidator(minValidFileBytes = 512L))
+        val bytes = makeFakeModelBytes(size = 1024)
+        val imported = installer.importFromStream(ByteArrayInputStream(bytes), null, "custom.litertlm")
+        assertTrue(imported is ModelInstallResult.Success)
+        val record = (imported as ModelInstallResult.Success).record
+        val prefsRepo = makePrefsRepo(root)
+        val manager = ModelManager(
+            profiler = limitedRamProfiler(),
+            selector = ModelSelector(),
+            storageManager = storage,
+            downloader = ModelDownloader(storage),
+            installer = installer,
+            preferencesRepository = prefsRepo,
+            downloadScope = appScope
+        )
+
+        val activation = manager.setActiveInstalledModel(record.modelId)
+
+        assertTrue(activation.isFailure)
+        assertTrue(activation.exceptionOrNull()?.message.orEmpty().contains("رم آزاد"))
+        assertNull(prefsRepo.currentPreferences().activeModelId)
+    }
+
+    @Test
+    fun activatingOrImportingModelRequestsRuntimeReleaseWhenActivePreferenceIsMissingOrChanges() = runBlocking {
+        val root = tempFolder.newFolder("runtime_release_on_switch")
+        val storage = ModelStorageManager(root, cryptoProvider)
+        val installer = ModelInstaller(storage, ModelValidator(minValidFileBytes = 512L))
+        val firstBytes = makeFakeModelBytes(size = 1024, fillByte = 0x31)
+        val secondBytes = makeFakeModelBytes(size = 1024, fillByte = 0x32)
+        val importedBytes = makeFakeModelBytes(size = 1024, fillByte = 0x33)
+        val first = installer.importFromStream(ByteArrayInputStream(firstBytes), null, "first.litertlm")
+        val second = installer.importFromStream(ByteArrayInputStream(secondBytes), null, "second.litertlm")
+        assertTrue(first is ModelInstallResult.Success)
+        assertTrue(second is ModelInstallResult.Success)
+        first as ModelInstallResult.Success
+        second as ModelInstallResult.Success
+        val prefsRepo = makePrefsRepo(root)
+        prefsRepo.setActiveModelId(first.record.modelId)
+        val unloadRequests = CopyOnWriteArrayList<String>()
+        val manager = ModelManager(
+            profiler = healthyProfiler(),
+            selector = ModelSelector(),
+            storageManager = storage,
+            downloader = ModelDownloader(storage),
+            installer = installer,
+            preferencesRepository = prefsRepo,
+            onBeforeUnloadModel = { unloadRequests += it },
+            downloadScope = appScope
+        )
+
+        val third = manager.importLocalModelFromStream(ByteArrayInputStream(importedBytes), null, "third.litertlm")
+        assertTrue(third is ModelInstallResult.Success)
+        assertEquals(first.record.modelId, unloadRequests[0])
+        prefsRepo.setActiveModelId(null)
+
+        val manuallyActivated = manager.setActiveInstalledModel(second.record.modelId)
+
+        assertTrue(manuallyActivated.isSuccess)
+        assertEquals(second.record.modelId, unloadRequests[1])
+    }
+
+    @Test
+    fun manualModelSelectionDoesNotCommitWhenRuntimeReleaseFails() = runBlocking {
+        val root = tempFolder.newFolder("manual_switch_release_failure")
+        val storage = ModelStorageManager(root, cryptoProvider)
+        val installer = ModelInstaller(storage, ModelValidator(minValidFileBytes = 512L))
+        val firstBytes = makeFakeModelBytes(size = 1024, fillByte = 0x34)
+        val secondBytes = makeFakeModelBytes(size = 1024, fillByte = 0x35)
+        val firstSpec = makeSpec("release-first", firstBytes)
+        val secondSpec = makeSpec("release-second", secondBytes)
+        val first = installer.importFromStream(ByteArrayInputStream(firstBytes), firstSpec, firstSpec.fileName)
+        val second = installer.importFromStream(ByteArrayInputStream(secondBytes), secondSpec, secondSpec.fileName)
+        assertTrue(first is ModelInstallResult.Success)
+        assertTrue(second is ModelInstallResult.Success)
+
+        val prefsRepo = makePrefsRepo(root)
+        prefsRepo.setSelectionMode(ModelSelectionMode.MANUAL)
+        prefsRepo.setManualModelId(firstSpec.id)
+        prefsRepo.setActiveModelId(firstSpec.id)
+        val manager = ModelManager(
+            profiler = healthyProfiler(),
+            selector = ModelSelector(listOf(firstSpec, secondSpec)),
+            storageManager = storage,
+            downloader = ModelDownloader(storage),
+            installer = installer,
+            preferencesRepository = prefsRepo,
+            onBeforeUnloadModel = { throw IllegalStateException("Simulated runtime unload failure") },
+            downloadScope = appScope,
+            catalogSpecsProvider = { listOf(firstSpec, secondSpec) }
+        )
+
+        val selection = manager.setActiveInstalledModel(secondSpec.id)
+
+        assertTrue(selection.isFailure)
+        assertTrue(selection.exceptionOrNull()?.message.orEmpty().contains("آزادسازی مطمئن"))
+        assertEquals(firstSpec.id, prefsRepo.currentPreferences().activeModelId)
+        assertEquals(firstSpec.id, prefsRepo.currentPreferences().manualModelId)
+        assertEquals(ModelSelectionMode.MANUAL, prefsRepo.currentPreferences().selectionMode)
+    }
+
+    @Test
+    fun chatRoutesTextVisionTextSequentiallyAndPreservesManualTextPreference() = runBlocking {
+        val root = tempFolder.newFolder("stage2_task_routing")
+        val storage = ModelStorageManager(root, cryptoProvider)
+        val installer = ModelInstaller(storage, ModelValidator(minValidFileBytes = 512L))
+        val textBytes = makeFakeModelBytes(size = 1024, fillByte = 0x41)
+        val visionBytes = makeFakeModelBytes(size = 1024, fillByte = 0x42)
+        val textSpec = makeSpec("stage2-text", textBytes)
+        val visionSpec = makeVisionSpec("stage2-vision", visionBytes)
+        val textInstall = installer.importFromStream(ByteArrayInputStream(textBytes), textSpec, textSpec.fileName)
+        val visionInstall = installer.importFromStream(ByteArrayInputStream(visionBytes), visionSpec, visionSpec.fileName)
+        assertTrue(textInstall is ModelInstallResult.Success)
+        assertTrue(visionInstall is ModelInstallResult.Success)
+        textInstall as ModelInstallResult.Success
+        visionInstall as ModelInstallResult.Success
+
+        val prefsRepo = makePrefsRepo(root)
+        prefsRepo.setSelectionMode(ModelSelectionMode.MANUAL)
+        prefsRepo.setManualModelId(textSpec.id)
+        prefsRepo.setActiveModelId(textSpec.id)
+        val catalog = listOf(textSpec, visionSpec)
+        val manager = ModelManager(
+            profiler = healthyProfiler(),
+            selector = ModelSelector(catalog),
+            storageManager = storage,
+            downloader = ModelDownloader(storage),
+            installer = installer,
+            preferencesRepository = prefsRepo,
+            downloadScope = appScope,
+            catalogSpecsProvider = { catalog }
+        )
+        val backend = RecordingRuntimeBackend()
+        val runtime = LocalModelRuntime(backend, File(root, "runtime_cache"))
+        val vault = LocalAiAttachmentVault(root, cryptoProvider)
+        val conversationRepository = ConversationRepository(root, cryptoProvider, vault)
+        val orchestrator = LocalAIOrchestrator(
+            modelManager = manager,
+            runtime = runtime,
+            conversationRepository = conversationRepository,
+            memoryStore = ConversationMemoryStore(root, cryptoProvider),
+            attachmentVault = vault,
+            preferencesRepository = prefsRepo,
+            promptBuilder = PromptContextBuilder()
+        )
+        orchestrator.initializeSession()
+
+        orchestrator.sendMessage("پرسش متنی اول")
+        orchestrator.sendMessage(
+            "این تصویر را بررسی کن",
+            PendingAttachmentDraft(
+                visionImage = PreparedVisionImage(
+                    displayName = "worksheet.jpg",
+                    mimeType = "image/jpeg",
+                    jpegBytes = byteArrayOf(1, 2, 3),
+                    widthPx = 2,
+                    heightPx = 2,
+                    originalSizeBytes = 3L
+                )
+            )
+        )
+        orchestrator.sendMessage("پرسش متنی بعد از تصویر")
+
+        assertEquals(
+            listOf(textSpec.id, visionSpec.id, textSpec.id),
+            backend.initConfigs.map { it.modelId }
+        )
+        assertEquals(listOf(false, true, false), backend.prompts.map { it.imageBytes != null })
+        assertEquals(
+            listOf(
+                "MODEL_INIT:${textSpec.id}",
+                "CLOSE_ENGINE",
+                "MODEL_INIT:${visionSpec.id}",
+                "CLOSE_ENGINE",
+                "MODEL_INIT:${textSpec.id}"
+            ),
+            backend.events.filter { it.startsWith("MODEL_INIT:") || it == "CLOSE_ENGINE" }
+        )
+        assertEquals(1, backend.maxConcurrentEngines)
+        assertEquals(textSpec.id, prefsRepo.currentPreferences().activeModelId)
+        assertEquals(textSpec.id, prefsRepo.currentPreferences().manualModelId)
+        assertTrue(runtime.isFullyUnloaded.not())
+        runtime.close()
+    }
+
+    @Test
+    fun visionRoutingRejectsInsufficientRamInAutomaticAndManualModes() = runBlocking {
+        val root = tempFolder.newFolder("stage2_vision_low_ram")
+        val storage = ModelStorageManager(root, cryptoProvider)
+        val installer = ModelInstaller(storage, ModelValidator(minValidFileBytes = 512L))
+        val visionBytes = makeFakeModelBytes(size = 1024, fillByte = 0x43)
+        val visionSpec = makeVisionSpec(
+            id = "stage2-large-vision",
+            bytes = visionBytes,
+            minAvailableRamBytes = 3L * 1024 * 1024 * 1024
+        )
+        val installed = installer.importFromStream(ByteArrayInputStream(visionBytes), visionSpec, visionSpec.fileName)
+        assertTrue(installed is ModelInstallResult.Success)
+        val prefsRepo = makePrefsRepo(root)
+        val manager = ModelManager(
+            profiler = limitedRamProfiler(),
+            selector = ModelSelector(listOf(visionSpec)),
+            storageManager = storage,
+            downloader = ModelDownloader(storage),
+            installer = installer,
+            preferencesRepository = prefsRepo,
+            downloadScope = appScope,
+            catalogSpecsProvider = { listOf(visionSpec) }
+        )
+
+        for (mode in listOf(ModelSelectionMode.AUTOMATIC, ModelSelectionMode.MANUAL)) {
+            prefsRepo.setSelectionMode(mode)
+            prefsRepo.setManualModelId(visionSpec.id)
+            prefsRepo.setActiveModelId(visionSpec.id)
+
+            val result = manager.resolveModelForTask(ModelTask.VISION_IMAGE_ANALYSIS)
+
+            assertTrue(result.isFailure)
+            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("رم آزاد"))
+            assertEquals(mode, prefsRepo.currentPreferences().selectionMode)
+            assertEquals(visionSpec.id, prefsRepo.currentPreferences().activeModelId)
+        }
     }
 
     // --- P0-1: Download Lifecycle, ViewModel Destruction Survival, Pause/Cancel/Resume, App Restart ---

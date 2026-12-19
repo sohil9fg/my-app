@@ -115,6 +115,27 @@ class MonthlyCalendarCheckManager(
             )
         }
 
+    /**
+     * Restores persisted monthly calendar check preferences during `.hdfbak` backup restore
+     * and reconciles the WorkManager schedule accordingly.
+     */
+    suspend fun restoreSettingsForBackup(settings: MonthlyCalendarCheckSettings) = withContext(ioDispatcher) {
+        dataStore.edit { prefs ->
+            prefs[Keys.ENABLED] = settings.isEnabled
+            if (settings.lastCheckedAtUtcMillis != null) {
+                prefs[Keys.LAST_CHECKED] = settings.lastCheckedAtUtcMillis
+            } else {
+                prefs.remove(Keys.LAST_CHECKED)
+            }
+            if (!settings.lastCheckSummary.isNullOrBlank()) {
+                prefs[Keys.LAST_SUMMARY] = settings.lastCheckSummary
+            } else {
+                prefs.remove(Keys.LAST_SUMMARY)
+            }
+        }
+        runCatching { setMonthlyCheckEnabled(settings.isEnabled) }
+    }
+
     suspend fun setMonthlyCheckEnabled(enabled: Boolean) = withContext(ioDispatcher) {
         dataStore.edit { prefs ->
             prefs[Keys.ENABLED] = enabled

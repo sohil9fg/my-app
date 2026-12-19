@@ -1,5 +1,7 @@
 package com.hadafmand.app.data
 
+import com.hadafmand.app.RoomTestIoRule
+import org.junit.Rule
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
@@ -49,6 +51,8 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class SqliteConstraintsAndTriggersTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var context: Context
     private lateinit var database: HadafmandDatabase
@@ -75,7 +79,6 @@ class SqliteConstraintsAndTriggersTest {
                     generationIdProvider = { activeGenId }
                 )
             )
-            .allowMainThreadQueries()
             .build()
 
         academicRepository = AcademicRepository(
@@ -154,7 +157,6 @@ class SqliteConstraintsAndTriggersTest {
         try {
             val db1 = Room.databaseBuilder(context, HadafmandDatabase::class.java, dbName)
                 .addCallback(HadafmandDatabase.createInitialSeedCallback(nowUtcMillisProvider = { fakeNowMillis }))
-                .allowMainThreadQueries()
                 .build()
             try {
                 val sqlite = db1.openHelper.writableDatabase
@@ -192,7 +194,6 @@ class SqliteConstraintsAndTriggersTest {
             // Reopen the existing v1 DB -> onOpen upgrades all Hadafmand triggers & indexes atomically
             val db2 = Room.databaseBuilder(context, HadafmandDatabase::class.java, dbName)
                 .addCallback(HadafmandDatabase.createInitialSeedCallback(nowUtcMillisProvider = { fakeNowMillis }))
-                .allowMainThreadQueries()
                 .build()
             try {
                 val sqlite = db2.openHelper.writableDatabase

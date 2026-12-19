@@ -1,5 +1,6 @@
 package com.hadafmand.app
 
+import org.junit.Rule
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
@@ -19,9 +20,11 @@ import com.hadafmand.app.core.storage.AttachmentStorageManager
 import com.hadafmand.app.core.storage.OperationAuditStore
 import com.hadafmand.app.core.storage.ResearchStore
 import com.hadafmand.app.data.local.db.HadafmandDatabase
+import com.hadafmand.app.data.local.entity.AssignmentStatus
 import com.hadafmand.app.data.repository.AcademicRepository
 import com.hadafmand.app.data.repository.AttachmentRepository
 import com.hadafmand.app.data.repository.MetadataRepository
+import com.hadafmand.app.data.repository.ReminderRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,6 +53,8 @@ import javax.crypto.AEADBadTagException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class EncryptedBackupRestoreTest {
+    @get:Rule
+    val roomTestIoRule = RoomTestIoRule()
 
     private lateinit var context: Context
     private lateinit var sandboxDir: File
@@ -85,7 +90,6 @@ class EncryptedBackupRestoreTest {
         )
         db = Room.inMemoryDatabaseBuilder(context, HadafmandDatabase::class.java)
             .addCallback(HadafmandDatabase.createInitialSeedCallback(nowUtcMillisProvider = { fixedClock.currentEpochUtcMillis() }))
-            .allowMainThreadQueries()
             .build()
         metadataRepo = MetadataRepository(db, db.systemMetadataDao(), db.studentProfileDao(), fixedClock)
         academicRepo = AcademicRepository(
@@ -205,6 +209,22 @@ class EncryptedBackupRestoreTest {
         )
         val bio = academicRepo.createSubject(title = "زیست‌شناسی", colorHex = "#43A047")
         val asg = academicRepo.createAssignment(subjectId = bio.id, title = "مرور ژنتیک", dueDateJalali = 14040725)
+        academicRepo.updateAssignmentStatus(asg.id, AssignmentStatus.COMPLETED, actualMinutes = 37)
+        val exam = academicRepo.createExam(
+            subjectId = bio.id,
+            title = "امتحان ژنتیک",
+            examDateJalali = 14040802,
+            scoreObtained = 18.5,
+            maxScore = 20.0
+        )
+        val reminderRepository = ReminderRepository(db, db.reminderDao(), calendarEngine, fixedClock)
+        val reminder = reminderRepository.createReminder(
+            title = "یادآور مرور",
+            triggerDateJalali = 14040725,
+            triggerAtUtcMillis = fixedClock.currentEpochUtcMillis() + 60_000L,
+            workRequestName = "backup-restore-reminder",
+            assignmentId = asg.id
+        )
         val pdfBytes = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n".toByteArray()
         val att = attachmentStorage.importFromStream(
             inputStream = ByteArrayInputStream(pdfBytes),
@@ -218,8 +238,13 @@ class EncryptedBackupRestoreTest {
 
         // Mutate live DB to prove inspectBackup is non-destructive and restore brings back snapshot
         academicRepo.createAssignment(subjectId = bio.id, title = "تکلیف موقت پس از پشتیبان", dueDateJalali = 14040726)
+        academicRepo.updateAssignmentStatus(asg.id, AssignmentStatus.PENDING)
+        academicRepo.recordExamScore(exam.id, 2.0, 20.0)
+        reminderRepository.requestWorkCancellation(reminder.id)
         val preview = backupManager.inspectBackup(encryptedBackup, strongPass.toCharArray())
         assertEquals(1, preview.tableRowCounts["assignments"])
+        assertEquals(1, preview.tableRowCounts["exams"])
+        assertEquals(1, preview.tableRowCounts["reminders"])
         assertEquals(1, preview.attachmentFileCount)
         assertEquals(1, preview.overlayCount)
         // Live DB still has 2 assignments after non-destructive inspect
@@ -262,7 +287,18 @@ class EncryptedBackupRestoreTest {
 
         // Restored DB has exact 1 assignment from backup & restored overlay
         assertEquals(1, academicRepo.observeAllAssignments().first().size)
-        assertEquals("مرور ژنتیک", academicRepo.observeAllAssignments().first().single().title)
+        val restoredAssignment = academicRepo.observeAllAssignments().first().single()
+        assertEquals("مرور ژنتیک", restoredAssignment.title)
+        assertEquals(AssignmentStatus.COMPLETED, restoredAssignment.status)
+        assertEquals(37, restoredAssignment.actualMinutes)
+        val restoredExam = academicRepo.observeAllExams().first().single()
+        assertEquals(18.5, restoredExam.scoreObtained!!, 0.0)
+        assertEquals(20.0, restoredExam.maxScore!!, 0.0)
+        val restoredReminder = reminderRepository.getReminderById(reminder.id)!!
+        assertEquals("یادآور مرور", restoredReminder.title)
+        assertEquals(asg.id, restoredReminder.assignmentId)
+        assertTrue(restoredReminder.isEnabled)
+        assertFalse(restoredReminder.pendingWorkCancel)
         assertEquals(1, overlayStore.getAllOverlays().size)
     }
 }

@@ -200,7 +200,9 @@ class LocalAssistantUseCase(
                 val verified = academicRepository.getAssignmentById(created.id)
                     ?: throw IllegalStateException("راستی‌آزمایی پس از ثبت تکلیف ناموفق بود.")
                 val latestAudit = auditStore.exportAll().firstOrNull {
-                    it.entityType == "ASSIGNMENT" && it.entityId == verified.id
+                    it.operationType == "CREATE_ASSIGNMENT" && it.actorSource == AuditActorSource.LOCAL_ASSISTANT &&
+                        it.entityType == "ASSIGNMENT" && it.entityId == created.id &&
+                        AcademicUndoSnapshots.matches(it.afterStateJson, AcademicUndoSnapshots.assignment(created))
                 }
                 AssistantResponse.ExecutedSuccess(
                     summaryFa = "تکلیف «${verified.title}» با موفقیت ثبت و راستی‌آزمایی شد.",
@@ -223,7 +225,9 @@ class LocalAssistantUseCase(
                 val verified = academicRepository.getExamById(created.id)
                     ?: throw IllegalStateException("راستی‌آزمایی پس از ثبت امتحان ناموفق بود.")
                 val latestAudit = auditStore.exportAll().firstOrNull {
-                    it.entityType == "EXAM" && it.entityId == verified.id
+                    it.operationType == "CREATE_EXAM" && it.actorSource == AuditActorSource.LOCAL_ASSISTANT &&
+                        it.entityType == "EXAM" && it.entityId == created.id &&
+                        AcademicUndoSnapshots.matches(it.afterStateJson, AcademicUndoSnapshots.exam(created))
                 }
                 AssistantResponse.ExecutedSuccess(
                     summaryFa = "امتحان «${verified.title}» با موفقیت ثبت و راستی‌آزمایی شد.",
@@ -243,7 +247,7 @@ class LocalAssistantUseCase(
                     entityId = null,
                     summaryFa = "ثبت تعطیلی مدرسه: ${created.title}",
                     beforeStateJson = null,
-                    afterStateJson = created.id,
+                    afterStateJson = AcademicUndoSnapshots.overlay(created),
                     actorSource = AuditActorSource.LOCAL_ASSISTANT
                 )
                 AssistantResponse.ExecutedSuccess(
@@ -264,7 +268,7 @@ class LocalAssistantUseCase(
                     entityId = null,
                     summaryFa = "ثبت روز آزاد شخصی: ${created.title}",
                     beforeStateJson = null,
-                    afterStateJson = created.id,
+                    afterStateJson = AcademicUndoSnapshots.overlay(created),
                     actorSource = AuditActorSource.LOCAL_ASSISTANT
                 )
                 AssistantResponse.ExecutedSuccess(
@@ -308,7 +312,7 @@ class LocalAssistantUseCase(
                     entityId = verified.id,
                     summaryFa = "ثبت ${verified.focusedMinutes} دقیقه مطالعه ${verified.subjectNameSnapshot}",
                     beforeStateJson = null,
-                    afterStateJson = """{"id":${verified.id},"focusedMinutes":${verified.focusedMinutes}}""",
+                    afterStateJson = AcademicUndoSnapshots.studySession(created),
                     actorSource = AuditActorSource.LOCAL_ASSISTANT
                 )
                 AssistantResponse.ExecutedSuccess(
@@ -330,59 +334,73 @@ class LocalAssistantUseCase(
     suspend fun undoAuditEntry(auditId: String): ValidatedUndoResult {
         val entry: OperationAuditEntry = auditStore.getEntryById(auditId)
             ?: return ValidatedUndoResult.NotUndoable("رکورد ممیزی یافت نشد.")
-        if (entry.executionStatus != AuditExecutionStatus.COMMITTED) {
-            return ValidatedUndoResult.NotUndoable("این عملیات قبلاً بازگردانی یا لغو شده است.")
+        if (entry.executionStatus != AuditExecutionStatus.COMMITTED || entry.actorSource != AuditActorSource.LOCAL_ASSISTANT) {
+            return ValidatedUndoResult.NotUndoable("این عملیات قابل بازگردانی توسط دستیار نیست یا قبلاً بازگردانی شده است.")
         }
 
         return when (entry.operationType) {
             "CREATE_ASSIGNMENT" -> {
+                if (entry.entityType != "ASSIGNMENT") return ValidatedUndoResult.NotUndoable("نوع رکورد ممیزی معتبر نیست.")
                 val id = entry.entityId ?: return ValidatedUndoResult.NotUndoable("شناسه تکلیف نامعتبر است.")
-                val live = academicRepository.getAssignmentById(id)
-                    ?: return ValidatedUndoResult.ConflictDetected("تکلیف موردنظر قبلاً حذف شده است.")
-                val liveSerialized = ManageAssignmentsAndExamsUseCase.serializeAssignment(live)
-                if (entry.afterStateJson != null && liveSerialized != entry.afterStateJson) {
+                val removed = academicRepository.deleteAssignmentIfUnchanged(id) { live ->
+                    AcademicUndoSnapshots.matches(entry.afterStateJson, AcademicUndoSnapshots.assignment(live))
+                }
+                if (!removed) {
                     return ValidatedUndoResult.ConflictDetected(
-                        "تکلیف پس از ثبت توسط شما تغییر کرده است؛ برای جلوگیری از حذف ناخواسته، بازگردانی خودکار متوقف شد."
+                        "تکلیف تغییر کرده، حذف شده یا تصویر ممیزی کامل نیست؛ بازگردانی خودکار متوقف شد."
                     )
                 }
-                academicRepository.deleteAssignment(id)
                 auditStore.markUndone(auditId)
-                ValidatedUndoResult.Undone("تکلیف «${live.title}» با موفقیت بازگردانی (حذف) شد.")
+                ValidatedUndoResult.Undone("تکلیف با موفقیت بازگردانی (حذف) شد.")
             }
 
             "CREATE_EXAM" -> {
+                if (entry.entityType != "EXAM") return ValidatedUndoResult.NotUndoable("نوع رکورد ممیزی معتبر نیست.")
                 val id = entry.entityId ?: return ValidatedUndoResult.NotUndoable("شناسه امتحان نامعتبر است.")
-                val live = academicRepository.getExamById(id)
-                    ?: return ValidatedUndoResult.ConflictDetected("امتحان موردنظر قبلاً حذف شده است.")
-                val liveSerialized = ManageAssignmentsAndExamsUseCase.serializeExam(live)
-                if (entry.afterStateJson != null && liveSerialized != entry.afterStateJson) {
+                val removed = academicRepository.deleteExamIfUnchanged(id) { live ->
+                    AcademicUndoSnapshots.matches(entry.afterStateJson, AcademicUndoSnapshots.exam(live))
+                }
+                if (!removed) {
                     return ValidatedUndoResult.ConflictDetected(
-                        "اطلاعات امتحان پس از ثبت تغییر کرده است؛ بازگردانی خودکار متوقف شد."
+                        "اطلاعات امتحان تغییر کرده، حذف شده یا تصویر ممیزی کامل نیست؛ بازگردانی متوقف شد."
                     )
                 }
-                academicRepository.deleteExam(id)
                 auditStore.markUndone(auditId)
-                ValidatedUndoResult.Undone("امتحان «${live.title}» با موفقیت بازگردانی شد.")
+                ValidatedUndoResult.Undone("امتحان با موفقیت بازگردانی شد.")
             }
 
             "ADD_SCHOOL_CLOSURE", "ADD_PERSONAL_FREE_DAY" -> {
-                val overlayId = entry.afterStateJson
-                    ?: return ValidatedUndoResult.NotUndoable("شناسه رویداد تقویم موجود نیست.")
-                val removed = calendarUseCase.removeOverlay(overlayId)
+                val expected = AcademicUndoSnapshots.parseOverlay(entry.afterStateJson)
+                    ?: return ValidatedUndoResult.NotUndoable("تصویر ممیزی قدیمی یا ناقص است؛ حذف خودکار رویداد مجاز نیست.")
+                val expectedLayer = if (entry.operationType == "ADD_SCHOOL_CLOSURE") {
+                    com.hadafmand.app.core.holidays.CalendarHolidayLayer.SCHOOL_CLOSURE
+                } else {
+                    com.hadafmand.app.core.holidays.CalendarHolidayLayer.PERSONAL_FREE_DAY
+                }
+                if (entry.entityType != "CALENDAR_OVERLAY" || expected.layer != expectedLayer) {
+                    return ValidatedUndoResult.NotUndoable("تصویر ممیزی رویداد معتبر نیست.")
+                }
+                val removed = calendarUseCase.removeOverlayIfUnchanged(expected)
                 if (!removed) {
-                    return ValidatedUndoResult.ConflictDetected("این رویداد تقویم قبلاً حذف شده است.")
+                    return ValidatedUndoResult.ConflictDetected("این رویداد تقویم تغییر کرده یا قبلاً حذف شده است.")
                 }
                 auditStore.markUndone(auditId)
                 ValidatedUndoResult.Undone("رویداد لایه تقویم با موفقیت بازگردانی شد.")
             }
 
             "LOG_STUDY_SESSION" -> {
+                if (entry.entityType != "STUDY_SESSION") return ValidatedUndoResult.NotUndoable("نوع رکورد ممیزی معتبر نیست.")
                 val id = entry.entityId ?: return ValidatedUndoResult.NotUndoable("شناسه جلسه مطالعه نامعتبر است.")
-                val live = academicRepository.getStudySessionById(id)
-                    ?: return ValidatedUndoResult.ConflictDetected("جلسه مطالعه قبلاً حذف شده است.")
-                academicRepository.deleteStudySession(id)
+                val removed = academicRepository.deleteStudySessionIfUnchanged(id) { live ->
+                    AcademicUndoSnapshots.matches(entry.afterStateJson, AcademicUndoSnapshots.studySession(live))
+                }
+                if (!removed) {
+                    return ValidatedUndoResult.ConflictDetected(
+                        "جلسه مطالعه تغییر کرده، حذف شده یا تصویر ممیزی کامل نیست؛ بازگردانی متوقف شد."
+                    )
+                }
                 auditStore.markUndone(auditId)
-                ValidatedUndoResult.Undone("جلسه مطالعه ${live.focusedMinutes} دقیقه‌ای بازگردانی شد.")
+                ValidatedUndoResult.Undone("جلسه مطالعه با موفقیت بازگردانی شد.")
             }
 
             else -> ValidatedUndoResult.NotUndoable("این نوع عملیات از بازگردانی خودکار پشتیبانی نمی‌کند.")

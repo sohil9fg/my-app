@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hadafmand.app.core.localai.model.AcceleratorPreference
 import com.hadafmand.app.core.localai.model.ModelSelectionMode
+import com.hadafmand.app.core.localai.model.ModelDownloadSourceId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -46,6 +47,9 @@ data class LocalAiPreferences(
     /** Setting C: Local attachment retention policy. */
     val attachmentRetentionPolicy: AttachmentRetentionPolicy = AttachmentRetentionPolicy.KEEP_WITH_CONVERSATION,
     val wifiOnlyDownloads: Boolean = true,
+    val preferredDownloadSource: ModelDownloadSourceId = ModelDownloadSourceId.HUGGING_FACE,
+    val mirrorDownloadsEnabled: Boolean = false,
+    val starterOfferDismissed: Boolean = false,
     val contextTurnLimit: Int = DEFAULT_CONTEXT_TURN_LIMIT
 ) {
     companion object {
@@ -70,6 +74,9 @@ class LocalAiPreferencesRepository(
         val ATTACHMENT_RETENTION = stringPreferencesKey("local_ai_attachment_retention")
         val WIFI_ONLY = booleanPreferencesKey("local_ai_wifi_only")
         val CONTEXT_TURN_LIMIT = intPreferencesKey("local_ai_context_turn_limit")
+        val DOWNLOAD_SOURCE = stringPreferencesKey("local_ai_download_source")
+        val MIRROR_ENABLED = booleanPreferencesKey("local_ai_mirror_enabled")
+        val STARTER_DISMISSED = booleanPreferencesKey("local_ai_starter_dismissed")
     }
 
     val preferencesFlow: Flow<LocalAiPreferences> = dataStore.data
@@ -92,6 +99,9 @@ class LocalAiPreferencesRepository(
                     ?.let { runCatching { AttachmentRetentionPolicy.valueOf(it) }.getOrNull() }
                     ?: AttachmentRetentionPolicy.KEEP_WITH_CONVERSATION,
                 wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: true,
+                preferredDownloadSource = prefs[Keys.DOWNLOAD_SOURCE]?.let { runCatching { ModelDownloadSourceId.valueOf(it) }.getOrNull() } ?: ModelDownloadSourceId.HUGGING_FACE,
+                mirrorDownloadsEnabled = prefs[Keys.MIRROR_ENABLED] ?: false,
+                starterOfferDismissed = prefs[Keys.STARTER_DISMISSED] ?: false,
                 contextTurnLimit = (prefs[Keys.CONTEXT_TURN_LIMIT] ?: LocalAiPreferences.DEFAULT_CONTEXT_TURN_LIMIT)
                     .coerceIn(LocalAiPreferences.MIN_CONTEXT_TURN_LIMIT, LocalAiPreferences.MAX_CONTEXT_TURN_LIMIT)
             )
@@ -142,6 +152,12 @@ class LocalAiPreferencesRepository(
     suspend fun setWifiOnlyDownloads(enabled: Boolean) {
         dataStore.edit { it[Keys.WIFI_ONLY] = enabled }
     }
+
+    suspend fun setDownloadSource(source: ModelDownloadSourceId) { dataStore.edit { it[Keys.DOWNLOAD_SOURCE] = source.name } }
+
+    suspend fun setMirrorDownloadsEnabled(enabled: Boolean) { dataStore.edit { it[Keys.MIRROR_ENABLED] = enabled } }
+
+    suspend fun setStarterOfferDismissed(dismissed: Boolean) { dataStore.edit { it[Keys.STARTER_DISMISSED] = dismissed } }
 
     suspend fun setContextTurnLimit(limit: Int) {
         val clamped = limit.coerceIn(

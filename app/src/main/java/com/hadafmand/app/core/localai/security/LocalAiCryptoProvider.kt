@@ -500,6 +500,18 @@ class AndroidKeystoreCryptoProvider(
 
     companion object {
         const val DEFAULT_KEY_ALIAS = "hadafmand_local_ai_master_v1"
+
+        /**
+         * Lightweight existence check for a pre-Phase-3 legacy fallback `.key` file.
+         * Does NOT initialize AndroidKeyStore or any Local AI component during Cold Start.
+         */
+        fun hasLegacyFallbackKeyFile(
+            context: Context,
+            keyAlias: String = DEFAULT_KEY_ALIAS
+        ): Boolean {
+            val file = File(File(context.applicationContext.noBackupFilesDir, "local_ai_keys"), "$keyAlias.key")
+            return file.exists() && file.isFile && file.length() == LEGACY_KEY_BYTES.toLong()
+        }
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128

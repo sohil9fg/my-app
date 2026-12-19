@@ -169,7 +169,7 @@ class ModelSelector(
         if (preferVision && tier == DeviceCapabilityTier.ADVANCED) {
             candidates.firstOrNull { it.spec.supportsVision }?.let { return it }
         }
-        // On Standard/Advanced devices prefer Qwen3-0.6B INT8 as fast reliable daily default unless user requests Vision
+        // On Standard/Advanced devices prefer the lightweight Qwen3-0.6B INT4 starter unless Vision is requested.
         if (tier >= DeviceCapabilityTier.STANDARD) {
             candidates.firstOrNull { it.spec.isRecommendedDefault }?.let { return it }
         }

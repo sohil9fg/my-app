@@ -110,7 +110,7 @@ class DeviceProfilerAndModelSelectorTest {
     }
 
     @Test
-    fun basicTierDevice_recommendsCompactInt4_andBlocksHeavyVisionModel() = runTest {
+    fun basicTierDeviceBelowStarterPolicy_blocksEvenCompactInt4_andHeavyVisionModel() = runTest {
         val hw = fakeHardware(
             totalRamBytes = 3_000L * mb,
             availableRamBytes = 1_250L * mb,
@@ -126,16 +126,18 @@ class DeviceProfilerAndModelSelectorTest {
             mode = ModelSelectionMode.AUTOMATIC,
             manualModelId = null
         )
-        assertEquals(ModelCatalog.QWEN3_0_6B_INT4.id, decision.selectedModel?.id)
+        assertNull("A basic device below the starter RAM policy must not load even INT4", decision.selectedModel)
+        assertEquals(ModelCompatibilityStatus.INCOMPATIBLE,
+            decision.evaluations.first { it.spec.id == ModelCatalog.QWEN3_0_6B_INT4.id }.status)
         val gemmaEval = decision.evaluations.first { it.spec.id == ModelCatalog.GEMMA4_E2B_IT.id }
         assertEquals(ModelCompatibilityStatus.INCOMPATIBLE, gemmaEval.status)
     }
 
     @Test
-    fun standardTierDevice_recommendsBalancedQwen3Int8() = runTest {
+    fun standardTierDevice_recommendsLightweightQwen3Int4() = runTest {
         val hw = fakeHardware(
             totalRamBytes = 4_200L * mb,
-            availableRamBytes = 2_000L * mb,
+            availableRamBytes = 2_800L * mb,
             freeStorageBytes = 3_000L * mb,
             memoryPressure = MemoryPressureLevel.MODERATE
         )
@@ -147,7 +149,29 @@ class DeviceProfilerAndModelSelectorTest {
             mode = ModelSelectionMode.AUTOMATIC,
             manualModelId = null
         )
-        assertEquals(ModelCatalog.QWEN3_0_6B_INT8.id, decision.selectedModel?.id)
+        assertEquals(ModelCatalog.QWEN3_0_6B_INT4.id, decision.selectedModel?.id)
+    }
+
+    @Test
+    fun manualSelectionCannotBypassRamRequirementsForAnInstalledModel() = runTest {
+        val hw = fakeHardware(
+            totalRamBytes = 4_200L * mb,
+            availableRamBytes = 2_000L * mb,
+            freeStorageBytes = 3_000L * mb,
+            memoryPressure = MemoryPressureLevel.LOW
+        )
+        val report = DeviceCapabilityProfiler(DeviceTelemetryProvider { hw }).profileDevice()
+        val decision = ModelSelector().selectModel(
+            report = report,
+            mode = ModelSelectionMode.MANUAL,
+            manualModelId = ModelCatalog.QWEN3_0_6B_INT4.id,
+            installedModelIds = setOf(ModelCatalog.QWEN3_0_6B_INT4.id)
+        )
+
+        assertNull(decision.selectedModel)
+        val evaluation = decision.evaluations.first { it.spec.id == ModelCatalog.QWEN3_0_6B_INT4.id }
+        assertEquals(ModelCompatibilityStatus.INCOMPATIBLE, evaluation.status)
+        assertTrue(evaluation.blockingReasonsFa.any { it.contains("رم آزاد") })
     }
 
     @Test

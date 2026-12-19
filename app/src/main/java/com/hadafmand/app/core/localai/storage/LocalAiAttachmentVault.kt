@@ -91,6 +91,48 @@ class LocalAiAttachmentVault(
         return attachmentsDir.listFiles()?.count { it.isFile } ?: 0
     }
 
+    /**
+     * Safely removes encrypted vault files (`att_*.enc`) that are not referenced by any persisted
+     * conversation (e.g., orphans left by a crash between attachment encryption and conversation save).
+     * Files newer than [minAgeMillis] are skipped so concurrent in-flight writes are never touched.
+     */
+    suspend fun pruneOrphanAttachments(
+        referencedVaultRelativePaths: Set<String>,
+        minAgeMillis: Long = ORPHAN_MIN_AGE_MILLIS,
+        nowUtcMillis: Long = System.currentTimeMillis()
+    ): Int = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            var pruned = 0
+            attachmentsDir.listFiles()?.forEach { file ->
+                if (!file.isFile || !file.name.startsWith("att_") || !file.name.endsWith(".enc")) {
+                    return@forEach
+                }
+                if (file.name in referencedVaultRelativePaths) {
+                    return@forEach
+                }
+                val ageMillis = (nowUtcMillis - file.lastModified()).coerceAtLeast(0L)
+                if (minAgeMillis > 0L && ageMillis < minAgeMillis) {
+                    return@forEach
+                }
+                if (LocalAiAtomicFileIo.deleteAndVerify(file)) {
+                    pruned++
+                }
+            }
+            if (pruned > 0) {
+                LocalAiSafeLogger.info(
+                    component = "LocalAiAttachmentVault",
+                    event = "orphan_attachments_pruned",
+                    metadata = mapOf("count" to pruned)
+                )
+            }
+            pruned
+        }
+    }
+
+    companion object {
+        const val ORPHAN_MIN_AGE_MILLIS: Long = 60_000L
+    }
+
     fun migrationTargets(): List<Pair<File, ByteArray>> = buildList {
         attachmentsDir.listFiles()?.forEach { file ->
             if (file.isFile && file.name.startsWith("att_") && file.name.endsWith(".enc")) {

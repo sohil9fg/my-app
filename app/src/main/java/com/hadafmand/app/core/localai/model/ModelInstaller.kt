@@ -123,11 +123,7 @@ class ModelInstaller(
                                 } else {
                                     // Unpinned text-only target (e.g., PENDING_EXACT_ARTIFACT_PIN):
                                     // never grant vision capability without verified SHA-256 identity.
-                                    targetSpec.copy(
-                                        supportsVision = false,
-                                        supportedTasks = targetSpec.supportedTasks - ModelTask.VISION_IMAGE_ANALYSIS,
-                                        verifiedInputFormats = setOf("text/plain")
-                                    )
+                                    ModelCatalog.findBySha256(validation.sha256Hex)
                                 }
                             }
                             else -> {
@@ -189,10 +185,10 @@ class ModelInstaller(
         uri: Uri,
         targetSpec: ModelSpec? = null,
         displayFileName: String = "model.litertlm"
-    ): ModelInstallResult {
+    ): ModelInstallResult = withContext(Dispatchers.IO) {
         val stream = context.contentResolver.openInputStream(uri)
-            ?: return ModelInstallResult.Failure("URI_UNREADABLE", "امکان باز کردن فایل انتخاب‌شده وجود ندارد.")
-        return stream.use { input ->
+            ?: return@withContext ModelInstallResult.Failure("URI_UNREADABLE", "امکان باز کردن فایل انتخاب‌شده وجود ندارد.")
+        stream.use { input ->
             importFromStream(
                 inputStream = input,
                 targetSpec = targetSpec,
