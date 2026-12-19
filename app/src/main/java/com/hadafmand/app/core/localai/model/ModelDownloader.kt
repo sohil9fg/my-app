@@ -481,13 +481,14 @@ class ModelDownloader(
     private fun updateProgress(progress: ModelDownloadProgress) { _progress.update { it + (progress.modelId to progress) } }
     internal fun updateExternalStatus(progress: ModelDownloadProgress) = updateProgress(progress)
     internal fun restoreResumableProgress(spec: ModelSpec, bytesDownloaded: Long) {
-        if (spec.id in transfers || _progress.value[spec.id]?.status in setOf(ModelDownloadStatus.DOWNLOADING, ModelDownloadStatus.RETRYING, ModelDownloadStatus.VALIDATING, ModelDownloadStatus.INSTALLING)) return
+        if (transfers.containsKey(spec.id) || _progress.value[spec.id]?.status in setOf(ModelDownloadStatus.DOWNLOADING, ModelDownloadStatus.RETRYING, ModelDownloadStatus.VALIDATING, ModelDownloadStatus.INSTALLING)) return
         updateProgress(ModelDownloadProgress(spec.id, ModelDownloadStatus.PAUSED, bytesDownloaded, spec.fileSizeBytes, "دانلود ناتمام بازیابی شد؛ برای ادامه ضربه بزنید."))
     }
 
     class PausedDownloadException(val bytesSaved: Long) : IOException("دانلود متوقف شد؛ $bytesSaved بایت ذخیره شده است.")
     class WifiOnlyRequiredException : IOException("دانلود مدل فقط با Wi-Fi بدون تعرفه فعال است. به Wi-Fi متصل شوید یا «فقط روی Wi-Fi» را غیرفعال کنید.")
     private class UserCancelledDownload : IOException("دانلود توسط شما لغو شد.")
+    private class HttpStatusException(val code: Int, val retryAfterMs: Long) : IOException("پاسخ HTTP ناموفق بود: $code")
     private class RetryLaterException(ms: Long) : IOException("سرور درخواست انتظار ${ms / 1000} ثانیه‌ای کرده است؛ بایت‌ها حفظ شدند و می‌توانید بعداً ادامه دهید.")
     private class StorageWriteException(cause: IOException) : IOException("نوشتن فایل مدل روی حافظه ممکن نشد؛ فضای آزاد و سلامت حافظه را بررسی کنید.", cause)
     private class DownloadProtocolException(message: String) : IOException(message)

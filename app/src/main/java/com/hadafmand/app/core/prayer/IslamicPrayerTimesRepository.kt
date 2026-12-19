@@ -187,7 +187,7 @@ class IslamicPrayerTimesRepository(
             inMemoryCache = merged
             _cacheVersion.value = _cacheVersion.value + 1L
         }
-        fetched.size
+        return fetched.size
     }
 
     private fun ensureCacheLoadedLocked() {
