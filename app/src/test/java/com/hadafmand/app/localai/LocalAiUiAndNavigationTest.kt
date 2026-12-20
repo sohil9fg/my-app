@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import com.hadafmand.app.core.localai.model.LocalAiModelState
 import com.hadafmand.app.core.localai.model.ModelCatalog
 import com.hadafmand.app.core.localai.model.ModelSelectionMode
