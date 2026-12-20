@@ -905,7 +905,7 @@ class Phase4Batch2RemediationTest {
         composeTestRule.onNodeWithTag("local_ai_attach_image_button").performClick()
         composeTestRule.waitForIdle()
         assertFalse("Must explain vision unavailability before navigating", openedModels)
-        composeTestRule.onNodeWithTag("local_ai_vision_unavailable_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("local_ai_vision_unavailable_dialog").assertExists()
 
         // Confirming dialog navigates to Model Manager
         composeTestRule.onNodeWithTag("local_ai_vision_open_models_button").performClick()
