@@ -492,7 +492,7 @@ class ModelDownloader(
     private class RetryLaterException(ms: Long) : IOException("سرور درخواست انتظار ${ms / 1000} ثانیه‌ای کرده است؛ بایت‌ها حفظ شدند و می‌توانید بعداً ادامه دهید.")
     private class StorageWriteException(cause: IOException) : IOException("نوشتن فایل مدل روی حافظه ممکن نشد؛ فضای آزاد و سلامت حافظه را بررسی کنید.", cause)
     private class DownloadProtocolException(message: String) : IOException(message)
-    private class DownloadIntegrityException(
+    internal class DownloadIntegrityException(
         val code: String,
         message: String
     ) : IOException(message)
