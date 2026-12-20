@@ -61,6 +61,8 @@ class EncryptedBackupRestoreTest {
     private lateinit var filesDir: File
     private lateinit var cacheDir: File
     private lateinit var dsScope: CoroutineScope
+    private lateinit var calendarEngine: JalaliCalendarEngine
+    private lateinit var fixedClock: SchoolClock
     private lateinit var db: HadafmandDatabase
     private lateinit var metadataRepo: MetadataRepository
     private lateinit var academicRepo: AcademicRepository
@@ -83,8 +85,8 @@ class EncryptedBackupRestoreTest {
         cacheDir = File(sandboxDir, "cache").apply { mkdirs() }
         dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        val calendarEngine = JalaliCalendarEngine()
-        val fixedClock = SchoolClock(
+        calendarEngine = JalaliCalendarEngine()
+        fixedClock = SchoolClock(
             calendarEngine = calendarEngine,
             nowUtcMillisProvider = { Instant.parse("2025-10-11T09:00:00Z").toEpochMilli() }
         )
