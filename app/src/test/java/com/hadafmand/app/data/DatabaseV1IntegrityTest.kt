@@ -353,20 +353,15 @@ class DatabaseV1IntegrityTest {
 
     @Test
     fun persistentDatabase_usesWalMode_andAppContainerExposesSingletons() {
-        val persistentDb = HadafmandDatabase.create(context)
-        try {
-            assertEquals(HadafmandDatabase.DATABASE_NAME, persistentDb.openHelper.databaseName)
-            val sqliteDb = persistentDb.openHelper.writableDatabase
-            sqliteDb.query("PRAGMA journal_mode").use { cursor ->
-                assertTrue(cursor.moveToFirst())
-                assertEquals("wal", cursor.getString(0).lowercase())
-            }
-        } finally {
-            persistentDb.close()
-        }
-
         val app = context as HadafmandApplication
         val container = app.container
+        val persistentDb = container.hadafmandDatabase
+        assertEquals(HadafmandDatabase.DATABASE_NAME, persistentDb.openHelper.databaseName)
+        val sqliteDb = persistentDb.openHelper.writableDatabase
+        sqliteDb.query("PRAGMA journal_mode").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("wal", cursor.getString(0).lowercase())
+        }
         assertSame(container.hadafmandDatabase, container.hadafmandDatabase)
         assertSame(container.metadataRepository, container.metadataRepository)
         assertSame(container.academicRepository, container.academicRepository)

@@ -810,8 +810,7 @@ fun LocalAiChatSection(
                 showVisionUnavailableDialog = false
                 callbacks.onDismissNotices()
             },
-            modifier = Modifier.testTag("local_ai_vision_unavailable_dialog"),
-            title = { Text("تحلیل تصویر در دسترس نیست") },
+            title = { Text("تحلیل تصویر در دسترس نیست", modifier = Modifier.testTag("local_ai_vision_unavailable_dialog")) },
             text = { Text(explanationFa) },
             confirmButton = {
                 Button(
