@@ -325,6 +325,7 @@ class ModelManager(
                 val code = when (err) {
                     is ModelDownloader.PausedDownloadException -> "DOWNLOAD_PAUSED"
                     is ModelDownloader.WifiOnlyRequiredException -> "WIFI_ONLY_REQUIRED"
+                    is ModelDownloader.DownloadIntegrityException -> err.code
                     else -> "DOWNLOAD_FAILED"
                 }
                 return ModelInstallResult.Failure(code, err.message ?: "خطا در دریافت فایل مدل.")

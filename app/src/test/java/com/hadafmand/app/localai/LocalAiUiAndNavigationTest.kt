@@ -210,7 +210,7 @@ class LocalAiUiAndNavigationTest {
         composeTestRule.onNodeWithTag("local_ai_profiler_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("local_ai_models_list")
             .performScrollToNode(hasTestTag("local_ai_import_saf_button"))
-        composeTestRule.onNodeWithTag("local_ai_import_saf_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("local_ai_import_saf_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("local_ai_models_list")
             .performScrollToNode(hasTestTag("model_card_${ModelCatalog.QWEN3_0_6B_INT8.id}"))
         composeTestRule.onNodeWithTag("model_card_${ModelCatalog.QWEN3_0_6B_INT8.id}").assertIsDisplayed()

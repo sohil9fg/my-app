@@ -647,9 +647,14 @@ fun LocalAiChatSection(
                         }
                         IconButton(
                             onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                val hasInstalledVision = uiState.modelState?.installedModels?.any { it.supportsVision } == true
+                                if (!supportsVision && !hasInstalledVision) {
+                                    showVisionUnavailableDialog = true
+                                } else {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
                             },
                             enabled = !uiState.session.isGenerating && !uiState.isPreparingAttachment,
                             modifier = Modifier
