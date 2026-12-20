@@ -809,6 +809,7 @@ fun LocalAiChatSection(
             onDismissRequest = {
                 showVisionUnavailableDialog = false
                 callbacks.onDismissNotices()
+            },
             modifier = Modifier.testTag("local_ai_vision_unavailable_dialog"),
             title = { Text("تحلیل تصویر در دسترس نیست") },
             text = { Text(explanationFa) },
